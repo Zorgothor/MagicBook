@@ -1,0 +1,484 @@
+"""Книжный просмотр структурированного описания заклинания (Tkinter)."""
+
+import re
+import tkinter as tk
+from tkinter import font as tkfont
+from tkinter import ttk
+
+import theme
+from description import (
+    BLOCK_HEAD,
+    BLOCK_HEADING,
+    BLOCK_LIST,
+    BLOCK_PARAGRAPH,
+    BLOCK_PARAM,
+    BLOCK_TABLE,
+    blocks_to_text,
+)
+
+FONT_TABLE = ("Georgia", 10)
+FONT_TABLE_BOLD = ("Georgia", 10, "bold")
+FONT_BODY_BOLD = ("Georgia", 11, "bold")
+FONT_BODY_ITALIC = ("Georgia", 11, "italic")
+FONT_BODY_BOLD_ITALIC = ("Georgia", 11, "bold italic")
+FONT_SUP = ("Georgia", 8)
+FONT_SUP_BOLD = ("Georgia", 8, "bold")
+FONT_HEAD_LINE = ("Georgia", 10, "italic")
+FONT_SECTION = ("Georgia", 12, "bold")
+
+
+class WrappedText(tk.Text):
+    """Текстовый блок, который сам подстраивает высоту под перенос строк."""
+
+    def __init__(self, master, runs, **kwargs):
+        super().__init__(
+            master,
+            wrap="word",
+            height=1,
+            width=1,
+            font=theme.FONT_BODY,
+            bg=theme.PAGE_LIGHT,
+            fg=theme.INK,
+            bd=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            spacing1=0,
+            spacing2=0,
+            spacing3=0,
+            cursor="arrow",
+            takefocus=0,
+            **kwargs,
+        )
+        self._pending = False
+        self._runs = list(runs or [])
+        self._fonts = {}
+        self._space = None
+        self.tag_configure("b", font=FONT_BODY_BOLD)
+        self.tag_configure("i", font=FONT_BODY_ITALIC)
+        self.tag_configure("bi", font=FONT_BODY_BOLD_ITALIC)
+        self.tag_configure("sup", font=FONT_SUP, offset=4)
+        self.tag_configure("supb", font=FONT_SUP_BOLD, offset=4)
+        self.tag_configure("supi", font=FONT_SUP, offset=4)
+        self.tag_configure("supbi", font=FONT_SUP_BOLD, offset=4)
+
+        self.configure(state="normal")
+        for run in self._runs:
+            text = str(run.get("text") or "")
+            if not text:
+                continue
+            self.insert("end", text, self._tags_for(run))
+        self.configure(state="disabled")
+        self.bind("<Configure>", self._schedule_fit)
+
+    @staticmethod
+    def _tags_for(run):
+        bold = bool(run.get("bold"))
+        italic = bool(run.get("italic"))
+        if run.get("sup"):
+            if bold and italic:
+                return ("supbi",)
+            if bold:
+                return ("supb",)
+            if italic:
+                return ("supi",)
+            return ("sup",)
+        if bold and italic:
+            return ("bi",)
+        if bold:
+            return ("b",)
+        if italic:
+            return ("i",)
+        return ()
+
+    def _schedule_fit(self, event=None):
+        if event is not None:
+            try:
+                self._event_width = int(event.width)
+            except Exception:
+                pass
+        if self._pending:
+            return
+        self._pending = True
+        try:
+            self.after_idle(self._fit)
+        except Exception:
+            self._pending = False
+
+    def _fonts_for(self):
+        """Шрифты для фрагментов: обычный, жирный, курсив и надстрочные."""
+        if self._fonts:
+            return self._fonts
+        spec = theme.FONT_BODY
+        family, size = spec[0], spec[1]
+        self._fonts = {
+            "plain": tkfont.Font(family=family, size=size),
+            "bold": tkfont.Font(family=family, size=size, weight="bold"),
+            "italic": tkfont.Font(family=family, size=size, slant="italic"),
+            "bolditalic": tkfont.Font(
+                family=family, size=size, weight="bold", slant="italic"
+            ),
+            "sup": tkfont.Font(family=family, size=max(6, int(size) - 3)),
+            "supbold": tkfont.Font(
+                family=family, size=max(6, int(size) - 3), weight="bold"
+            ),
+        }
+        self._space = self._fonts["plain"].measure(" ")
+        return self._fonts
+
+    @staticmethod
+    def _font_key(run):
+        bold = bool(run.get("bold"))
+        italic = bool(run.get("italic"))
+        sup = bool(run.get("sup"))
+        if sup:
+            return "supbold" if bold else "sup"
+        if bold and italic:
+            return "bolditalic"
+        if bold:
+            return "bold"
+        if italic:
+            return "italic"
+        return "plain"
+
+    def _measure_lines(self, width):
+        """Считает число визуальных строк по метрикам шрифтов.
+
+        Встроенный count(..., "displaylines") в Tk занижает результат,
+        пока виджет низкий, поэтому считаем переносы сами.
+        """
+        if width <= 1:
+            return 1
+        fonts = self._fonts_for()
+        lines = 1
+        x = 0.0
+        pending_space = 0.0
+        for run in self._runs:
+            font = fonts[self._font_key(run)]
+            text = str(run.get("text") or "")
+            if not text:
+                continue
+            for index, part in enumerate(text.split("\n")):
+                if index:
+                    lines += 1
+                    x = 0.0
+                    pending_space = 0.0
+                for token in re.findall(r"\S+|\s+", part):
+                    if token.isspace():
+                        pending_space += font.measure(token)
+                        continue
+                    word = font.measure(token)
+                    if x > 0 and x + pending_space + word > width:
+                        lines += 1
+                        x = float(word)
+                    else:
+                        x += pending_space + word
+                    pending_space = 0.0
+        return max(1, lines)
+
+    def _fit(self):
+        self._pending = False
+        try:
+            if not self.winfo_exists():
+                return
+            width = getattr(self, "_event_width", 0) or self.winfo_width()
+            lines = self._measure_lines(max(10, int(width) - 2))
+            if int(self.cget("height")) != lines:
+                self.configure(height=lines)
+        except Exception:
+            pass
+
+    def plain_text(self):
+        return self.get("1.0", "end-1c")
+
+
+class DescriptionView(tk.Frame):
+    """Прокручиваемая пергаментная страница с описанием заклинания."""
+
+    def __init__(self, master):
+        super().__init__(
+            master,
+            bg=theme.PAGE_LIGHT,
+            highlightbackground=theme.GOLD_DARK,
+            highlightthickness=1,
+            bd=0,
+        )
+        self.pad = 16
+        self._width = 0
+        self._texts = []
+        self._wrapped = []
+        self._cells = []
+        self._tables = []
+        self._title = ""
+        self._blocks = []
+        self._message = ""
+
+        self.canvas = tk.Canvas(
+            self, bg=theme.PAGE_LIGHT, bd=0, highlightthickness=0, takefocus=0
+        )
+        self.scroll = ttk.Scrollbar(
+            self,
+            orient="vertical",
+            command=self.canvas.yview,
+            style="Book.Vertical.TScrollbar",
+        )
+        self.canvas.configure(yscrollcommand=self.scroll.set)
+        self.scroll.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+
+        self.inner = tk.Frame(self.canvas, bg=theme.PAGE_LIGHT)
+        self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>", self._on_inner_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.bind("<Enter>", lambda event: self._bind_wheel())
+        self.bind("<Leave>", lambda event: self._unbind_wheel())
+        self._wheel_bound = False
+
+        self.set_message("")
+
+    # ---------- Прокрутка ----------
+
+    def _walk(self):
+        yield self.canvas
+        yield self.inner
+        stack = [self.inner]
+        while stack:
+            parent = stack.pop()
+            for child in parent.winfo_children():
+                yield child
+                stack.append(child)
+
+    def _bind_wheel(self):
+        if self._wheel_bound:
+            return
+        self._wheel_bound = True
+        for widget in self._walk():
+            try:
+                widget.bind("<MouseWheel>", self._on_wheel, add="+")
+                widget.bind("<Button-4>", self._on_wheel, add="+")
+                widget.bind("<Button-5>", self._on_wheel, add="+")
+            except Exception:
+                pass
+
+    def _unbind_wheel(self):
+        if not self._wheel_bound:
+            return
+        self._wheel_bound = False
+        for widget in self._walk():
+            try:
+                widget.unbind("<MouseWheel>")
+                widget.unbind("<Button-4>")
+                widget.unbind("<Button-5>")
+            except Exception:
+                pass
+
+    def _on_wheel(self, event):
+        try:
+            if getattr(event, "num", None) == 4:
+                step = -1
+            elif getattr(event, "num", None) == 5:
+                step = 1
+            else:
+                delta = getattr(event, "delta", 0)
+                if not delta:
+                    return None
+                step = -1 if delta > 0 else 1
+            self.canvas.yview_scroll(step * 3, "units")
+            return "break"
+        except Exception:
+            return None
+
+    def _on_inner_configure(self, event=None):
+        try:
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        except Exception:
+            pass
+
+    def _on_canvas_configure(self, event):
+        width = max(40, event.width)
+        self._width = width
+        try:
+            self.canvas.itemconfigure(self.window, width=width)
+        except Exception:
+            pass
+        self._apply_width()
+        self._schedule_fit_all()
+
+    def _apply_width(self):
+        width = self._width or self.canvas.winfo_width()
+        if width <= 10:
+            return
+        available = max(80, width - 2 * self.pad - 6)
+        for label, inset in self._wrapped:
+            try:
+                label.configure(wraplength=max(60, available - inset))
+            except Exception:
+                pass
+        for label, columns in self._cells:
+            try:
+                label.configure(wraplength=max(44, int(available / max(1, columns)) - 22))
+            except Exception:
+                pass
+
+    def _schedule_fit_all(self):
+        for text in list(self._texts):
+            text._schedule_fit()
+
+    # ---------- Содержимое ----------
+
+    def _clear(self):
+        for child in list(self.inner.winfo_children()):
+            try:
+                child.destroy()
+            except Exception:
+                pass
+        self._texts = []
+        self._wrapped = []
+        self._cells = []
+        self._tables = []
+        try:
+            self.canvas.yview_moveto(0)
+        except Exception:
+            pass
+
+    def _add_wrapped(self, text, font, color, top=0, bottom=4, inset=0, **kwargs):
+        label = tk.Label(
+            self.inner,
+            text=text,
+            font=font,
+            bg=theme.PAGE_LIGHT,
+            fg=color,
+            justify="left",
+            anchor="w",
+            wraplength=360,
+            **kwargs,
+        )
+        label.pack(fill="x", padx=(self.pad + inset, self.pad), pady=(top, bottom))
+        self._wrapped.append((label, inset))
+        return label
+
+    def _add_text(self, runs, top=0, bottom=8, inset=0):
+        widget = WrappedText(self.inner, runs)
+        widget.pack(fill="x", padx=(self.pad + inset, self.pad), pady=(top, bottom))
+        self._texts.append(widget)
+        return widget
+
+    def set_message(self, text):
+        self._message = str(text or "")
+        self._title = ""
+        self._blocks = []
+        self._clear()
+        if self._message:
+            self._add_wrapped(
+                self._message, theme.FONT_SUBTITLE, theme.INK_SOFT, top=14, bottom=14
+            )
+        self._apply_width()
+        self._bind_wheel()
+
+    def set_blocks(self, title, blocks):
+        self._message = ""
+        self._title = str(title or "")
+        self._blocks = list(blocks or [])
+        self._clear()
+        if self._title:
+            self._add_wrapped(
+                self._title, theme.FONT_HEADING, theme.ACCENT_DARK, top=14, bottom=8
+            )
+        for block in self._blocks:
+            if not isinstance(block, dict):
+                continue
+            kind = block.get("type")
+            if kind == BLOCK_HEAD:
+                self._add_wrapped(
+                    "".join(run.get("text", "") for run in block.get("runs") or []),
+                    FONT_HEAD_LINE,
+                    theme.INK_SOFT,
+                    top=0,
+                    bottom=8,
+                )
+            elif kind == BLOCK_PARAM:
+                label = list(block.get("label") or [])
+                value = list(block.get("value") or [])
+                runs = label + ([{"text": " "}] if label and value else []) + value
+                self._add_text(runs, top=0, bottom=2)
+            elif kind == BLOCK_PARAGRAPH:
+                self._add_text(block.get("runs") or [], top=0, bottom=8)
+            elif kind == BLOCK_HEADING:
+                self._add_wrapped(
+                    str(block.get("text") or ""),
+                    FONT_SECTION,
+                    theme.ACCENT_DARK,
+                    top=12,
+                    bottom=3,
+                )
+            elif kind == BLOCK_LIST:
+                for item in block.get("items") or []:
+                    runs = [{"text": "•   "}] + list(item or [])
+                    self._add_text(runs, top=0, bottom=4, inset=12)
+            elif kind == BLOCK_TABLE:
+                self._add_table(block.get("rows") or [], bool(block.get("header")))
+        self._apply_width()
+        self._bind_wheel()
+
+    def _add_table(self, rows, header):
+        rows = [row for row in rows if isinstance(row, list)]
+        if not rows:
+            return
+        columns = max(len(row) for row in rows)
+        frame = tk.Frame(self.inner, bg=theme.GOLD_DARK, padx=1, pady=1)
+        for column in range(columns):
+            frame.grid_columnconfigure(column, weight=1, uniform="dnd")
+
+        centered = []
+        for column in range(columns):
+            body = [row[column] for row in rows[1:] if column < len(row)]
+            centered.append(bool(body) and all(len(cell) <= 4 for cell in body))
+
+        for row_index, row in enumerate(rows):
+            is_header = header and row_index == 0
+            for column in range(columns):
+                value = str(row[column]) if column < len(row) else ""
+                if is_header:
+                    background = theme.PAGE_DEEP
+                    font = FONT_TABLE_BOLD
+                    anchor = "center" if centered[column] else "w"
+                else:
+                    background = theme.PAGE_LIGHT if row_index % 2 else theme.PAGE_ALT
+                    font = FONT_TABLE
+                    anchor = "center" if centered[column] else "w"
+                cell = tk.Label(
+                    frame,
+                    text=value,
+                    font=font,
+                    bg=background,
+                    fg=theme.INK,
+                    justify="center" if anchor == "center" else "left",
+                    anchor=anchor,
+                    wraplength=150,
+                    padx=8,
+                    pady=4,
+                )
+                cell.grid(
+                    row=row_index,
+                    column=column,
+                    sticky="nsew",
+                    padx=(1 if column else 0, 0),
+                    pady=(1 if row_index else 0, 0),
+                )
+                self._cells.append((cell, columns))
+        frame.pack(fill="x", padx=self.pad, pady=(2, 12))
+        self._tables.append(frame)
+
+    # ---------- Для тестов ----------
+
+    def get_plain_text(self):
+        if self._message:
+            return self._message
+        parts = []
+        if self._title:
+            parts.append(self._title)
+        parts.append(blocks_to_text(self._blocks))
+        return "\n".join(part for part in parts if part)
+
+    def get_blocks(self):
+        return list(self._blocks)
