@@ -1,5 +1,6 @@
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
@@ -22,6 +23,7 @@ class MagicBookApp:
         self.online = check_internet()
         self.fetched_spells = []
         self._links_by_name = {}
+        self._refresh_started = False
         self.current_character = None
         self.selected_spell = None
         self.all_var = tk.BooleanVar(value=True)
@@ -101,6 +103,8 @@ class MagicBookApp:
                     pass
                 return
             if not ok or not spells:
+                if self.online:
+                    self._refresh_saved_descriptions()
                 return
             if not self.online:
                 self.online = True
@@ -109,9 +113,84 @@ class MagicBookApp:
                 self.fetched_spells = spells
             self._merge_links(spells)
             self._apply_links_to_saved()
+            self._refresh_saved_descriptions()
 
         try:
             self.root.after(300, poll)
+        except Exception:
+            pass
+
+    def _find_spell_by_link(self, link):
+        for character in self.manager.characters:
+            for spell in character.spells:
+                if str(getattr(spell, "link", "") or "").strip() == link:
+                    return spell
+        return None
+
+    def _refresh_visible_description(self):
+        spell = self.selected_spell
+        view = getattr(self, "description_view", None)
+        if spell is None or view is None:
+            return
+        blocks = self.manager.get_description(spell)
+        if blocks:
+            self._set_description(view, spell.name, blocks)
+
+    def _refresh_saved_descriptions(self):
+        """При запуске обновляет описания сохранённых заклинаний с dnd.su."""
+        if self._refresh_started:
+            return
+        self._refresh_started = True
+
+        spells = {}
+        for character in self.manager.characters:
+            for spell in character.spells:
+                link = str(getattr(spell, "link", "") or "").strip()
+                if link and link not in spells:
+                    spells[link] = spell
+        if not spells:
+            return
+
+        result_queue = queue.Queue()
+
+        def worker():
+            updated = []
+            for link in spells:
+                try:
+                    ok, blocks = fetch_spell_description(link)
+                except Exception:
+                    ok, blocks = False, []
+                if ok and blocks:
+                    updated.append((link, blocks))
+                time.sleep(0.15)
+            result_queue.put(updated)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def poll():
+            try:
+                updated = result_queue.get_nowait()
+            except queue.Empty:
+                try:
+                    self.root.after(250, poll)
+                except Exception:
+                    pass
+                return
+            if not updated:
+                return
+            changed = False
+            for link, blocks in updated:
+                spell = self._find_spell_by_link(link)
+                if spell is None:
+                    continue
+                self.manager.set_description(spell, blocks)
+                changed = True
+            if changed:
+                self.manager.save()
+                self._refresh_visible_description()
+
+        try:
+            self.root.after(250, poll)
         except Exception:
             pass
 

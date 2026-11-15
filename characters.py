@@ -2,11 +2,65 @@
 
 import json
 import os
+import shutil
 
 from description import blocks_from_stored, sanitize_blocks, stored_value
 from spells import Spell
 
 SAVE_VERSION = 2
+BACKUP_SUFFIX = ".backup.json"
+
+
+def _backup_path(path):
+    """Путь резервной копии рядом с основным файлом сохранения."""
+    base, _ = os.path.splitext(path)
+    return base + BACKUP_SUFFIX
+
+
+def _read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return json.load(handle)
+    except Exception:
+        return None
+
+
+def _copy_file(source, target):
+    """Копирует файл через временный, чтобы не оставить его наполовину записанным."""
+    temp = target + ".tmp"
+    try:
+        with open(source, "rb") as src, open(temp, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+        os.replace(temp, target)
+        return True
+    except Exception:
+        try:
+            if os.path.exists(temp):
+                os.remove(temp)
+        except Exception:
+            pass
+        return False
+
+
+def _write_json(path, data):
+    """Атомарная запись JSON: сначала во временный файл, затем замена."""
+    temp = path + ".tmp"
+    try:
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+        return True
+    except Exception:
+        try:
+            if os.path.exists(temp):
+                os.remove(temp)
+        except Exception:
+            pass
+        return False
 
 
 def _data_path():
@@ -167,6 +221,14 @@ class CharacterManager:
 
     # ---------- Сохранение ----------
 
+    def _backup_current(self):
+        """Перед перезаписью сохраняет текущий файл как резервную копию."""
+        if not os.path.exists(self.path):
+            return
+        if _read_json(self.path) is None:
+            return
+        _copy_file(self.path, _backup_path(self.path))
+
     def save(self):
         self.prune_descriptions()
         data = {
@@ -192,21 +254,27 @@ class CharacterManager:
                 for key, blocks in self.descriptions.items()
             },
         }
-        try:
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+        self._backup_current()
+        _write_json(self.path, data)
 
     def load(self):
         if not os.path.exists(self.path):
             return
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            return
+        data = _read_json(self.path)
+        if data is not None:
+            # Основной файл читается — фиксируем его как резервную копию.
+            _copy_file(self.path, _backup_path(self.path))
+        else:
+            # Файл повреждён: пробуем резервную копию, не затирая её.
+            backup = _backup_path(self.path)
+            if not os.path.exists(backup):
+                return
+            data = _read_json(backup)
+            if data is None:
+                return
+        self._load_data(data)
 
+    def _load_data(self, data):
         descriptions = {}
         migrated = False
         if isinstance(data, list):
@@ -225,6 +293,7 @@ class CharacterManager:
         else:
             return
 
+        characters = []
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -246,8 +315,9 @@ class CharacterManager:
                     blocks = blocks_from_stored(old_description)
                     if key and blocks:
                         descriptions[key] = blocks
-            self.characters.append(character)
+            characters.append(character)
 
+        self.characters = characters
         self.descriptions = descriptions
         self.prune_descriptions()
         if migrated:
