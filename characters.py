@@ -94,6 +94,14 @@ def description_keys(spell):
     return keys
 
 
+def same_spell(first, second):
+    """Считает заклинания одинаковыми по ссылке или названию."""
+    keys = set(description_keys(first))
+    if not keys:
+        return False
+    return bool(keys.intersection(description_keys(second)))
+
+
 class Character:
     def __init__(self, name):
         self.name = name
@@ -142,10 +150,19 @@ class CharacterManager:
                 return character
         return None
 
+    def has_spell(self, character_name, spell):
+        """Есть ли такое заклинание в книге персонажа."""
+        character = self.get_character(character_name)
+        if character is None:
+            return False
+        return any(same_spell(candidate, spell) for candidate in character.spells)
+
     def add_spell(self, character_name, spell):
         character = self.get_character(character_name)
         if character is None:
             character = self.create_character(character_name)
+        if self.has_spell(character_name, spell):
+            return character
         character.add_spell(spell)
         self.save()
         return character
@@ -308,13 +325,15 @@ class CharacterManager:
                     spell_data.get("is_curse", False),
                     link=spell_data.get("link", ""),
                 )
-                character.add_spell(spell)
                 old_description = spell_data.get("description") or ""
                 if old_description:
                     key = spell_key(spell)
                     blocks = blocks_from_stored(old_description)
                     if key and blocks:
                         descriptions[key] = blocks
+                # Дубли, добавленные старыми версиями, схлопываем при загрузке.
+                if not any(same_spell(candidate, spell) for candidate in character.spells):
+                    character.add_spell(spell)
             characters.append(character)
 
         self.characters = characters

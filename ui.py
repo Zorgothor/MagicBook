@@ -689,6 +689,10 @@ class MagicBookApp:
                     selectbackground=theme.SELECT_BG,
                     selectforeground=theme.SELECT_FG,
                 )
+            try:
+                update_add_button()
+            except NameError:
+                pass
 
         def refresh_suggestions(*args):
             if not self.fetched_spells:
@@ -710,10 +714,13 @@ class MagicBookApp:
         def on_select(event=None):
             selection = listbox.curselection()
             if not selection:
+                update_add_button()
                 return
             index = selection[0]
             if index >= len(suggestion_spells):
+                update_add_button()
                 return
+            update_add_button()
             self._show_spell_description(suggestion_spells[index], desc_view, desc_token)
 
         def do_add(event=None):
@@ -721,6 +728,10 @@ class MagicBookApp:
             if not selection:
                 return
             spell = suggestion_spells[selection[0]]
+            if self.manager.has_spell(self.current_character, spell):
+                status.set("Заклинание уже добавлено")
+                update_add_button()
+                return
             self.manager.add_spell(self.current_character, spell)
             top.destroy()
             self._refresh_spells()
@@ -728,10 +739,26 @@ class MagicBookApp:
 
         bottom = tk.Frame(page, bg=theme.PAGE)
         bottom.pack(fill="x", padx=24, pady=(0, 18))
-        theme.BookButton(bottom, text="Добавить в книгу", command=do_add).pack(side="right")
+        add_button = theme.BookButton(bottom, text="Добавить в книгу", command=do_add)
+        add_button.pack(side="right")
         theme.GhostButton(bottom, text="Отмена", command=top.destroy).pack(
             side="right", padx=(0, 10)
         )
+
+        def update_add_button():
+            """Показывает, что выбранное заклинание уже есть у персонажа."""
+            selection = listbox.curselection()
+            spell = None
+            if selection and selection[0] < len(suggestion_spells):
+                spell = suggestion_spells[selection[0]]
+            if spell is not None and self.manager.has_spell(self.current_character, spell):
+                add_button.configure(
+                    text="Заклинание уже добавлено",
+                    state="disabled",
+                    disabledforeground=theme.SELECT_FG,
+                )
+            else:
+                add_button.configure(text="Добавить в книгу", state="normal")
 
         def apply_result(ok, spells):
             if ok and spells:

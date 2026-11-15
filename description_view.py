@@ -230,9 +230,7 @@ class DescriptionView(tk.Frame):
         self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", self._on_inner_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.bind("<Enter>", lambda event: self._bind_wheel())
-        self.bind("<Leave>", lambda event: self._unbind_wheel())
-        self._wheel_bound = False
+        self._wheel_widgets = set()
 
         self.set_message("")
 
@@ -249,28 +247,27 @@ class DescriptionView(tk.Frame):
                 stack.append(child)
 
     def _bind_wheel(self):
-        if self._wheel_bound:
-            return
-        self._wheel_bound = True
-        for widget in self._walk():
-            try:
-                widget.bind("<MouseWheel>", self._on_wheel, add="+")
-                widget.bind("<Button-4>", self._on_wheel, add="+")
-                widget.bind("<Button-5>", self._on_wheel, add="+")
-            except Exception:
-                pass
+        """Привязывает колесо ко всем текущим виджетам описания.
 
-    def _unbind_wheel(self):
-        if not self._wheel_bound:
-            return
-        self._wheel_bound = False
+        Содержимое пересоздаётся при каждом выборе заклинания, поэтому
+        привязку нужно обновлять, а не делать один раз при создании панели.
+        """
+        alive = set()
         for widget in self._walk():
             try:
-                widget.unbind("<MouseWheel>")
-                widget.unbind("<Button-4>")
-                widget.unbind("<Button-5>")
+                key = str(widget)
             except Exception:
-                pass
+                continue
+            alive.add(key)
+            if key in self._wheel_widgets:
+                continue
+            self._wheel_widgets.add(key)
+            for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                try:
+                    widget.bind(sequence, self._on_wheel, add="+")
+                except Exception:
+                    pass
+        self._wheel_widgets &= alive
 
     def _on_wheel(self, event):
         try:
