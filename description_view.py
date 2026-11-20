@@ -30,7 +30,7 @@ FONT_SECTION = ("Georgia", 12, "bold")
 class WrappedText(tk.Text):
     """Текстовый блок, который сам подстраивает высоту под перенос строк."""
 
-    def __init__(self, master, runs, **kwargs):
+    def __init__(self, master, runs, on_creature=None, **kwargs):
         super().__init__(
             master,
             wrap="word",
@@ -54,6 +54,8 @@ class WrappedText(tk.Text):
         self._runs = list(runs or [])
         self._fonts = {}
         self._space = None
+        self._on_creature = on_creature
+        self._creature_tags = set()
         self.tag_configure("b", font=FONT_BODY_BOLD)
         self.tag_configure("i", font=FONT_BODY_ITALIC)
         self.tag_configure("bi", font=FONT_BODY_BOLD_ITALIC)
@@ -61,6 +63,8 @@ class WrappedText(tk.Text):
         self.tag_configure("supb", font=FONT_SUP_BOLD, offset=4)
         self.tag_configure("supi", font=FONT_SUP, offset=4)
         self.tag_configure("supbi", font=FONT_SUP_BOLD, offset=4)
+        self.bind("<Motion>", self._on_motion, add="+")
+        self.bind("<Leave>", self._reset_cursor, add="+")
 
         self.configure(state="normal")
         for run in self._runs:
@@ -71,25 +75,64 @@ class WrappedText(tk.Text):
         self.configure(state="disabled")
         self.bind("<Configure>", self._schedule_fit)
 
-    @staticmethod
-    def _tags_for(run):
+    def _prepare_creature(self, path):
+        """Готовит тег ссылки на существо: подчёркивание и клик."""
+        tag = "creature:" + path
+        if tag in self._creature_tags:
+            return tag
+        self._creature_tags.add(tag)
+        self.tag_configure(tag, underline=True, foreground=theme.ACCENT)
+        self.tag_bind(tag, "<Button-1>", lambda event, p=path: self._click_creature(p))
+        return tag
+
+    def _click_creature(self, path):
+        if callable(self._on_creature):
+            self._on_creature(path)
+        return "break"
+
+    def _on_motion(self, event):
+        try:
+            index = self.index("@%d,%d" % (event.x, event.y))
+            tags = self.tag_names(index)
+        except Exception:
+            return None
+        target = next((tag for tag in tags if tag.startswith("creature:")), None)
+        self._set_cursor("hand2" if target else "arrow")
+        return None
+
+    def _reset_cursor(self, event=None):
+        self._set_cursor("arrow")
+
+    def _set_cursor(self, value):
+        try:
+            if self.cget("cursor") != value:
+                self.configure(cursor=value)
+        except Exception:
+            pass
+
+    def _tags_for(self, run):
+        tags = []
         bold = bool(run.get("bold"))
         italic = bool(run.get("italic"))
         if run.get("sup"):
             if bold and italic:
-                return ("supbi",)
-            if bold:
-                return ("supb",)
-            if italic:
-                return ("supi",)
-            return ("sup",)
-        if bold and italic:
-            return ("bi",)
-        if bold:
-            return ("b",)
-        if italic:
-            return ("i",)
-        return ()
+                tags.append("supbi")
+            elif bold:
+                tags.append("supb")
+            elif italic:
+                tags.append("supi")
+            else:
+                tags.append("sup")
+        elif bold and italic:
+            tags.append("bi")
+        elif bold:
+            tags.append("b")
+        elif italic:
+            tags.append("i")
+        creature = str(run.get("creature") or "").strip()
+        if creature:
+            tags.append(self._prepare_creature(creature))
+        return tuple(tags)
 
     def _schedule_fit(self, event=None):
         if event is not None:
@@ -212,6 +255,7 @@ class DescriptionView(tk.Frame):
         self._title = ""
         self._blocks = []
         self._message = ""
+        self._on_creature = None
 
         self.canvas = tk.Canvas(
             self, bg=theme.PAGE_LIGHT, bd=0, highlightthickness=0, takefocus=0
@@ -355,10 +399,14 @@ class DescriptionView(tk.Frame):
         return label
 
     def _add_text(self, runs, top=0, bottom=8, inset=0):
-        widget = WrappedText(self.inner, runs)
+        widget = WrappedText(self.inner, runs, on_creature=self._on_creature)
         widget.pack(fill="x", padx=(self.pad + inset, self.pad), pady=(top, bottom))
         self._texts.append(widget)
         return widget
+
+    def set_creature_handler(self, handler):
+        """Обработчик клика по имени призванного существа."""
+        self._on_creature = handler
 
     def set_message(self, text):
         self._message = str(text or "")

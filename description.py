@@ -10,10 +10,17 @@
     {"type": "table", "header": true, "rows": [[...]]} — таблица
 
 Фрагмент текста (run): {"text": "...", "bold": true, "italic": true, "sup": true}.
-Необязательные флаги добавляются только когда они включены.
+Если фрагмент — имя существа из бестиария, у него есть поле
+"creature" с нормализованным путём, например "/bestiary/70-manes/".
+
+Страницы существ разбираются тем же парсером в режиме creature=True:
+строки характеристик становятся параметрами, блок «Сила/Ловкость/...»
+превращается в таблицу, а разделы «Действия» и «Описание» — в заголовки
+и абзацы.
 """
 
 import re
+from html import unescape
 from html.parser import HTMLParser
 
 BLOCK_HEAD = "head"
@@ -22,6 +29,58 @@ BLOCK_PARAGRAPH = "p"
 BLOCK_HEADING = "h"
 BLOCK_LIST = "list"
 BLOCK_TABLE = "table"
+
+_CREATURE_PATH = re.compile(r"^/(?:homebrew/)?bestiary/\d[^/?#]*/?$", re.IGNORECASE)
+_ABSOLUTE_URL = re.compile(r"^https?://([^/]+)(/.*)$", re.IGNORECASE)
+
+
+def creature_path(href):
+    """Нормализует ссылку на существо в путь вида /bestiary/70-manes/.
+
+    Ссылки-фильтры (например, /bestiary/?search=...) и ссылки на другие
+    разделы сайта возвращают пустую строку.
+    """
+    value = unescape(str(href or "")).strip()
+    if value.startswith("//"):
+        value = "http:" + value
+    match = _ABSOLUTE_URL.match(value)
+    if match:
+        host = match.group(1).lower()
+        if host != "dnd.su" and not host.endswith(".dnd.su"):
+            return ""
+        value = match.group(2)
+    value = value.split("#", 1)[0]
+    if "?" in value:
+        return ""
+    if not _CREATURE_PATH.match(value):
+        return ""
+    return value if value.endswith("/") else value + "/"
+
+
+def creature_links(blocks):
+    """Пути существ из блоков описания: {путь: текст ссылки}."""
+    result = {}
+    for block in blocks or []:
+        if not isinstance(block, dict):
+            continue
+        runs = []
+        if block.get("type") in (BLOCK_HEAD, BLOCK_PARAGRAPH):
+            runs = block.get("runs") or []
+        elif block.get("type") == BLOCK_PARAM:
+            runs = list(block.get("label") or []) + list(block.get("value") or [])
+        elif block.get("type") == BLOCK_LIST:
+            for item in block.get("items") or []:
+                runs.extend(item or [])
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            path = str(run.get("creature") or "").strip()
+            if not path:
+                continue
+            text = str(run.get("text") or "").strip()
+            if path not in result or (not result[path] and text):
+                result[path] = text
+    return result
 
 
 def plain_blocks(text):
@@ -69,6 +128,7 @@ def _flags(run):
         bool(run.get("bold")),
         bool(run.get("italic")),
         bool(run.get("sup")),
+        str(run.get("creature") or ""),
     )
 
 
@@ -91,6 +151,9 @@ def _clean_runs(raw):
         for key in ("bold", "italic", "sup"):
             if run.get(key):
                 item[key] = True
+        creature = str(run.get("creature") or "").strip()
+        if creature:
+            item["creature"] = creature
         items.append(item)
 
     merged = []
@@ -129,7 +192,7 @@ def _clean_runs(raw):
 
 
 class _DescriptionParser(HTMLParser):
-    def __init__(self):
+    def __init__(self, creature=False):
         super().__init__(convert_charrefs=True)
         self.blocks = []
         self.bold = 0
@@ -138,6 +201,14 @@ class _DescriptionParser(HTMLParser):
         self.desc = False
         self.desc_depth = None
         self.depth = 0
+
+        self.creature_mode = bool(creature)
+        self.creature_link = None
+        self.skip_span = 0
+        self.subsection = False
+        self.abilities = None
+        self.stat = None
+        self.stat_depth = 0
 
         self.head_buf = None
         self.param = None
@@ -156,6 +227,7 @@ class _DescriptionParser(HTMLParser):
 
     def _append_text(self, target, data):
         text = str(data or "").replace("\u00a0", " ")
+        text = text.replace("\u00ad", "").replace("\u200b", "").replace("\ufeff", "")
         text = re.sub(r"\s+", " ", text)
         if not text:
             return
@@ -166,12 +238,16 @@ class _DescriptionParser(HTMLParser):
             run["italic"] = True
         if self.sup:
             run["sup"] = True
+        if self.creature_link:
+            run["creature"] = self.creature_link
         target.append(run)
 
     def _append_br(self):
         marker = {"br": True}
         if self.cell is not None:
             self.cell.append(" ")
+        elif self.stat is not None and self.stat["parts"]:
+            self.stat["parts"][-1].append({"text": " "})
         elif self.heading_runs is not None:
             self.heading_runs.append(marker)
         elif self.head_buf is not None:
@@ -183,6 +259,37 @@ class _DescriptionParser(HTMLParser):
             self.list_item.append(marker)
         elif self.text_runs is not None:
             self.text_runs.append(marker)
+        elif self.desc or self.subsection:
+            self.text_runs = [marker]
+
+    def _flush_text(self):
+        if self.text_runs is not None:
+            runs = _clean_runs(self.text_runs)
+            if runs:
+                self.blocks.append({"type": BLOCK_PARAGRAPH, "runs": runs})
+            self.text_runs = None
+
+    def _flush_stat(self):
+        if self.stat is None:
+            return
+        parts = []
+        for part in self.stat.get("parts") or []:
+            runs = _clean_runs(part)
+            parts.append("".join(run.get("text", "") for run in runs).strip())
+        if parts and parts[0] and self.abilities is not None:
+            value = parts[1] if len(parts) > 1 else ""
+            self.abilities.append((parts[0], value))
+        self.stat = None
+        self.stat_depth = 0
+
+    def _flush_abilities(self):
+        rows = []
+        if self.abilities:
+            rows.append([label for label, _ in self.abilities])
+            rows.append([value for _, value in self.abilities])
+        if rows and any(any(cell for cell in row) for row in rows):
+            self.blocks.append({"type": BLOCK_TABLE, "header": True, "rows": rows})
+        self.abilities = None
 
     # ---------- HTMLParser ----------
 
@@ -198,11 +305,36 @@ class _DescriptionParser(HTMLParser):
         elif tag == "sup":
             self.sup += 1
 
+        if tag == "span":
+            if "no-decor" in classes:
+                self.skip_span = self.depth
+            return
+
+        if tag == "a":
+            if self.creature_link is None:
+                path = creature_path(attrs.get("href"))
+                if path:
+                    self.creature_link = path
+            return
+
         if tag == "br":
             self._append_br()
             return
 
         if tag == "li":
+            if self.creature_mode:
+                if "size-type-alignment" in classes:
+                    self.head_buf = []
+                elif "abilities" in classes:
+                    self.abilities = []
+                elif "subsection" in classes:
+                    self.subsection = True
+                    self.desc = True
+                    self.desc_depth = self.depth
+                else:
+                    self.param = {"label": [], "value": []}
+                    self.param_value_started = False
+                return
             if not self.desc:
                 if "size-type-alignment" in classes:
                     self.head_buf = []
@@ -216,6 +348,18 @@ class _DescriptionParser(HTMLParser):
             return
 
         if tag == "div":
+            if self.creature_mode:
+                if "stat" in classes and self.abilities is not None:
+                    self.stat = {"parts": []}
+                    self.stat_depth = self.depth
+                    return
+                if self.stat is not None:
+                    self.stat["parts"].append([])
+                    return
+                if self.subsection:
+                    if self.text_runs is None:
+                        self.text_runs = []
+                    return
             if (attrs.get("itemprop") or "") == "description":
                 self.desc = True
                 self.desc_depth = self.depth
@@ -224,13 +368,20 @@ class _DescriptionParser(HTMLParser):
         if not self.desc:
             return
 
-        if tag == "p":
+        if tag == "blockquote":
+            self._flush_text()
+            self.text_runs = []
+        elif tag == "p":
+            self._flush_text()
             self.text_runs = []
         elif tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self._flush_text()
             self.heading_runs = []
         elif tag == "table":
+            self._flush_text()
             self.table = {"header": False, "rows": []}
         elif tag in ("ul", "ol"):
+            self._flush_text()
             if self.list_block is None:
                 self.list_block = {"items": []}
                 self.list_depth = 1
@@ -255,10 +406,40 @@ class _DescriptionParser(HTMLParser):
             self.italic = max(0, self.italic - 1)
         elif tag == "sup":
             self.sup = max(0, self.sup - 1)
+        elif tag == "span":
+            if self.skip_span and self.depth < self.skip_span:
+                self.skip_span = 0
+        elif tag == "a":
+            self.creature_link = None
         elif tag == "br":
             return
 
         if tag == "li":
+            if self.creature_mode:
+                if self.head_buf is not None:
+                    runs = _clean_runs(self.head_buf)
+                    if runs:
+                        self.blocks.append({"type": BLOCK_HEAD, "runs": runs})
+                    self.head_buf = None
+                elif self.abilities is not None:
+                    self._flush_abilities()
+                elif self.param is not None:
+                    label = _clean_runs(self.param["label"])
+                    value = _clean_runs(self.param["value"])
+                    if label:
+                        self.blocks.append(
+                            {"type": BLOCK_PARAM, "label": label, "value": value}
+                        )
+                    elif value:
+                        self.blocks.append({"type": BLOCK_PARAGRAPH, "runs": value})
+                    self.param = None
+                    self.param_value_started = False
+                elif self.subsection:
+                    self._flush_text()
+                    self.subsection = False
+                    self.desc = False
+                    self.desc_depth = None
+                return
             if self.head_buf is not None:
                 runs = _clean_runs(self.head_buf)
                 if runs:
@@ -278,13 +459,13 @@ class _DescriptionParser(HTMLParser):
                 if runs and self.list_block is not None:
                     self.list_block["items"].append(runs)
                 self.list_item = None
+            self._flush_text()
             return
 
-        if tag == "p" and self.text_runs is not None:
-            runs = _clean_runs(self.text_runs)
-            if runs:
-                self.blocks.append({"type": BLOCK_PARAGRAPH, "runs": runs})
-            self.text_runs = None
+        if tag == "blockquote":
+            self._flush_text()
+        elif tag == "p" and self.text_runs is not None:
+            self._flush_text()
         elif tag in ("h1", "h2", "h3", "h4", "h5", "h6") and self.heading_runs is not None:
             runs = _clean_runs(self.heading_runs)
             text = "".join(run["text"] for run in runs).strip()
@@ -292,7 +473,10 @@ class _DescriptionParser(HTMLParser):
                 self.blocks.append({"type": BLOCK_HEADING, "text": text})
             self.heading_runs = None
         elif tag in ("td", "th") and self.cell is not None and self.row is not None:
-            text = re.sub(r"\s+", " ", "".join(self.cell)).strip()
+            text = "".join(self.cell)
+            text = text.replace("\u00a0", " ").replace("\u00ad", "")
+            text = text.replace("\u200b", "").replace("\ufeff", "")
+            text = re.sub(r"\s+", " ", text).strip()
             self.row.append(text)
             if self.row_header:
                 self.table["header"] = True
@@ -317,15 +501,26 @@ class _DescriptionParser(HTMLParser):
                 self.list_block = None
                 self.list_depth = 0
         elif tag == "div":
+            if self.creature_mode:
+                if self.stat is not None:
+                    if self.depth < self.stat_depth:
+                        self._flush_stat()
+                    return
+                if self.subsection:
+                    self._flush_text()
+                    return
             if self.desc and self.desc_depth is not None and self.depth < self.desc_depth:
+                self._flush_text()
                 self.desc = False
                 self.desc_depth = None
 
     def handle_data(self, data):
-        if not data:
+        if not data or self.skip_span:
             return
         if self.cell is not None:
             self.cell.append(data)
+        elif self.stat is not None and self.stat["parts"]:
+            self._append_text(self.stat["parts"][-1], data)
         elif self.heading_runs is not None:
             self._append_text(self.heading_runs, data)
         elif self.head_buf is not None:
@@ -336,6 +531,11 @@ class _DescriptionParser(HTMLParser):
         elif self.list_item is not None:
             self._append_text(self.list_item, data)
         elif self.text_runs is not None:
+            self._append_text(self.text_runs, data)
+        elif self.desc or self.subsection:
+            # Текст вне абзаца: например, хвост блока «ВАРИАНТ: …»
+            # лежит в <span> после </p>. Раньше он пропадал.
+            self.text_runs = []
             self._append_text(self.text_runs, data)
 
 
@@ -349,6 +549,21 @@ def blocks_from_html(fragment):
         parser.close()
     except Exception:
         return parser.blocks
+    parser._flush_text()
+    return parser.blocks
+
+
+def blocks_from_creature_html(fragment):
+    """Разбирает HTML-блок страницы существа в список блоков."""
+    if not fragment:
+        return []
+    parser = _DescriptionParser(creature=True)
+    try:
+        parser.feed(fragment)
+        parser.close()
+    except Exception:
+        return parser.blocks
+    parser._flush_text()
     return parser.blocks
 
 
@@ -395,6 +610,9 @@ def _sanitize_runs(raw):
         for key in ("bold", "italic", "sup"):
             if run.get(key):
                 item[key] = True
+        creature = creature_path(run.get("creature"))
+        if creature:
+            item["creature"] = creature
         result.append(item)
     return result
 

@@ -4,7 +4,13 @@ import json
 import os
 import shutil
 
-from description import blocks_from_stored, sanitize_blocks, stored_value
+from description import (
+    blocks_from_stored,
+    creature_links,
+    creature_path,
+    sanitize_blocks,
+    stored_value,
+)
 from spells import Spell
 
 SAVE_VERSION = 2
@@ -130,6 +136,7 @@ class CharacterManager:
     def __init__(self):
         self.characters = []
         self.descriptions = {}
+        self.creatures = {}
         self.path = _data_path()
         self.load()
 
@@ -236,6 +243,47 @@ class CharacterManager:
             if key not in used:
                 del self.descriptions[key]
 
+    # ---------- Общее хранилище существ ----------
+
+    def get_creature(self, path):
+        """Характеристики призванного существа по пути бестиария."""
+        key = creature_path(path)
+        if not key:
+            return None
+        return self.creatures.get(key)
+
+    def set_creature(self, path, name, blocks):
+        """Запоминает характеристики существа вместе с его именем."""
+        key = creature_path(path)
+        if not key:
+            return
+        blocks = sanitize_blocks(blocks)
+        if not blocks:
+            return
+        title = str(name or "").strip()
+        if not title:
+            title = str((self.creatures.get(key) or {}).get("name") or "").strip()
+        if not title:
+            title = key
+        self.creatures[key] = {"name": title, "link": key, "blocks": blocks}
+
+    def has_creature(self, path):
+        return self.get_creature(path) is not None
+
+    def _used_creature_paths(self):
+        """Пути существ, на которые ссылается хоть одно сохранённое описание."""
+        used = set()
+        for blocks in self.descriptions.values():
+            used.update(creature_links(blocks).keys())
+        return used
+
+    def prune_creatures(self):
+        """Удаляет характеристики существ, которые больше не призываются."""
+        used = self._used_creature_paths()
+        for key in list(self.creatures.keys()):
+            if key not in used:
+                del self.creatures[key]
+
     # ---------- Сохранение ----------
 
     def _backup_current(self):
@@ -248,6 +296,7 @@ class CharacterManager:
 
     def save(self):
         self.prune_descriptions()
+        self.prune_creatures()
         data = {
             "version": SAVE_VERSION,
             "characters": [
@@ -269,6 +318,14 @@ class CharacterManager:
             "descriptions": {
                 key: stored_value(blocks)
                 for key, blocks in self.descriptions.items()
+            },
+            "creatures": {
+                path: {
+                    "name": str(item.get("name") or ""),
+                    "link": path,
+                    "blocks": stored_value(item.get("blocks")),
+                }
+                for path, item in self.creatures.items()
             },
         }
         self._backup_current()
@@ -293,6 +350,7 @@ class CharacterManager:
 
     def _load_data(self, data):
         descriptions = {}
+        creatures = {}
         migrated = False
         if isinstance(data, list):
             items = data
@@ -307,6 +365,19 @@ class CharacterManager:
                     blocks = blocks_from_stored(value)
                     if blocks:
                         descriptions[key] = blocks
+            raw_creatures = data.get("creatures") or {}
+            if isinstance(raw_creatures, dict):
+                for key, value in raw_creatures.items():
+                    if not isinstance(key, str) or not isinstance(value, dict):
+                        continue
+                    path = creature_path(value.get("link") or key)
+                    if not path:
+                        continue
+                    blocks = blocks_from_stored(value.get("blocks"))
+                    if not blocks:
+                        continue
+                    title = str(value.get("name") or "").strip() or path
+                    creatures[path] = {"name": title, "link": path, "blocks": blocks}
         else:
             return
 
@@ -338,6 +409,8 @@ class CharacterManager:
 
         self.characters = characters
         self.descriptions = descriptions
+        self.creatures = creatures
         self.prune_descriptions()
+        self.prune_creatures()
         if migrated:
             self.save()

@@ -6,9 +6,15 @@ from tkinter import messagebox, simpledialog, ttk
 
 import theme
 from characters import CharacterManager
-from description import plain_blocks
+from description import creature_links, plain_blocks
 from description_view import DescriptionView
-from dnd_api import CONNECTION_ERROR_TEXT, check_internet, fetch_spell_description, fetch_spells
+from dnd_api import (
+    CONNECTION_ERROR_TEXT,
+    check_internet,
+    fetch_creature,
+    fetch_spell_description,
+    fetch_spells,
+)
 from spells import ALL_FILTER, CURSE_FILTER, filter_spells, level_sections, search_spells, sorted_sections
 
 DESCRIPTION_HINT = "Выберите заклинание — и на этой странице появится его описание."
@@ -26,6 +32,7 @@ class MagicBookApp:
         self._refresh_started = False
         self.current_character = None
         self.selected_spell = None
+        self._creature_windows = {}
         self.all_var = tk.BooleanVar(value=True)
         self.section_vars = {}
         self.list_spell_map = []
@@ -39,9 +46,10 @@ class MagicBookApp:
 
     # ---------- Общие помощники ----------
 
-    @staticmethod
-    def _make_description_panel(parent):
-        return DescriptionView(parent)
+    def _make_description_panel(self, parent):
+        view = DescriptionView(parent)
+        view.set_creature_handler(self._open_creature)
+        return view
 
     @staticmethod
     def _set_message(view, value):
@@ -127,6 +135,192 @@ class MagicBookApp:
                     return spell
         return None
 
+    # ---------- Призванные существа ----------
+
+    def _stored_creature_links(self):
+        """Пути существ из всех сохранённых описаний."""
+        paths = []
+        for blocks in self.manager.descriptions.values():
+            for path in creature_links(blocks):
+                if path not in paths:
+                    paths.append(path)
+        return paths
+
+    def _ensure_creatures(self, paths, done=None, refresh=False):
+        """Загружает характеристики существ.
+
+        По умолчанию догружает только тех, кого ещё нет в книге. С refresh=True
+        обновляет и сохранённые: старые версии приложения могли разобрать
+        статблок не полностью, и такой кэш надо перечитать с сайта.
+        """
+        missing = []
+        for path in paths or []:
+            key = str(path or "").strip()
+            if not key or key in missing:
+                continue
+            if refresh or not self.manager.has_creature(key):
+                missing.append(key)
+        if not missing:
+            if callable(done):
+                done()
+            return
+
+        result_queue = queue.Queue()
+
+        def worker():
+            found = []
+            for path in missing:
+                try:
+                    ok, creature = fetch_creature(path)
+                except Exception:
+                    ok, creature = False, None
+                if ok and creature:
+                    found.append(creature)
+                time.sleep(0.15)
+            result_queue.put(found)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def poll():
+            try:
+                found = result_queue.get_nowait()
+            except queue.Empty:
+                try:
+                    self.root.after(250, poll)
+                except Exception:
+                    pass
+                return
+            changed = False
+            for creature in found:
+                self.manager.set_creature(
+                    creature.get("link"),
+                    creature.get("name"),
+                    creature.get("blocks"),
+                )
+                changed = True
+            if changed:
+                self.manager.save()
+            if callable(done):
+                done()
+
+        try:
+            self.root.after(250, poll)
+        except Exception:
+            pass
+
+    def _close_creature(self, path):
+        window = self._creature_windows.pop(path, None)
+        if window is None:
+            return
+        try:
+            window.grab_release()
+        except Exception:
+            pass
+        try:
+            window.destroy()
+        except Exception:
+            pass
+
+    def _open_creature(self, path):
+        """Модальное окно с характеристиками призванного существа."""
+        key = str(path or "").strip()
+        if not key:
+            return
+        existing = self._creature_windows.get(key)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.deiconify()
+                    existing.lift()
+                    existing.focus_force()
+                    return
+            except Exception:
+                pass
+            self._creature_windows.pop(key, None)
+
+        top = tk.Toplevel(self.root)
+        self._creature_windows[key] = top
+        top.title("Существо")
+        top.geometry("820x700")
+        top.configure(bg=theme.COVER)
+        top.transient(self.root)
+        top.protocol("WM_DELETE_WINDOW", lambda k=key: self._close_creature(k))
+        top.bind("<Escape>", lambda event, k=key: self._close_creature(k))
+
+        cover, page = theme.book_page(top)
+        head = tk.Frame(page, bg=theme.PAGE)
+        head.pack(fill="x", padx=22, pady=(14, 2))
+        title_var = tk.StringVar(value="Существо")
+        tk.Label(
+            head, textvariable=title_var, font=theme.FONT_HEADING,
+            bg=theme.PAGE, fg=theme.ACCENT_DARK
+        ).pack(side="left")
+        theme.GhostButton(
+            head, text="✕", command=lambda k=key: self._close_creature(k),
+            fg=theme.ACCENT, padx=10, pady=2,
+        ).pack(side="right")
+        theme.hline(page, padx=22, pady=(4, 6))
+
+        view = self._make_description_panel(page)
+        view.pack(fill="both", expand=True, padx=22, pady=(0, 16))
+
+        record = self.manager.get_creature(key)
+        cached_blocks = list((record or {}).get("blocks") or [])
+        if cached_blocks:
+            name = str(record.get("name") or "Существо")
+            title_var.set(name)
+            top.title(name)
+            self._set_description(view, "", cached_blocks)
+        else:
+            self._set_message(view, "Загрузка характеристик…")
+        try:
+            top.grab_set()
+        except Exception:
+            pass
+
+        if cached_blocks and not self.online:
+            return
+
+        result_queue = queue.Queue()
+
+        def worker():
+            try:
+                ok, creature = fetch_creature(key)
+            except Exception:
+                ok, creature = False, None
+            result_queue.put((ok, creature))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def poll():
+            try:
+                ok, creature = result_queue.get_nowait()
+            except queue.Empty:
+                try:
+                    if top.winfo_exists():
+                        top.after(200, poll)
+                except Exception:
+                    pass
+                return
+            try:
+                if not top.winfo_exists() or not view.winfo_exists():
+                    return
+            except Exception:
+                return
+            if ok and creature:
+                self.manager.set_creature(
+                    creature.get("link"), creature.get("name"), creature.get("blocks")
+                )
+                self.manager.save()
+                name = str(creature.get("name") or "Существо")
+                title_var.set(name)
+                top.title(name)
+                self._set_description(view, "", creature.get("blocks"))
+            elif not cached_blocks:
+                self._set_message(view, CONNECTION_ERROR_TEXT)
+
+        top.after(200, poll)
+
     def _refresh_visible_description(self):
         spell = self.selected_spell
         view = getattr(self, "description_view", None)
@@ -150,6 +344,10 @@ class MagicBookApp:
                     spells[link] = spell
         if not spells:
             return
+
+        # Старые сохранения могли не содержать характеристик существ, а кэш,
+        # разобранный прежней версией, мог быть неполным: перечитываем всех.
+        self._ensure_creatures(self._stored_creature_links(), refresh=True)
 
         result_queue = queue.Queue()
 
@@ -179,15 +377,20 @@ class MagicBookApp:
             if not updated:
                 return
             changed = False
+            paths = []
             for link, blocks in updated:
                 spell = self._find_spell_by_link(link)
                 if spell is None:
                     continue
                 self.manager.set_description(spell, blocks)
                 changed = True
+                for path in creature_links(blocks):
+                    if path not in paths:
+                        paths.append(path)
             if changed:
                 self.manager.save()
                 self._refresh_visible_description()
+            self._ensure_creatures(paths)
 
         try:
             self.root.after(250, poll)
@@ -202,6 +405,7 @@ class MagicBookApp:
         description = self.manager.get_description(spell)
         if description:
             self._set_description(view, spell.name, description)
+            self._ensure_creatures(creature_links(description))
             return
 
         self._set_description(view, spell.name, plain_blocks(DESCRIPTION_LOADING))
@@ -245,6 +449,7 @@ class MagicBookApp:
                 if self.manager.is_spell_owned(spell):
                     self.manager.set_description(spell, description)
                     self.manager.save()
+                    self._ensure_creatures(creature_links(description))
                 if not self.online:
                     self.online = True
                     self.status_var.set("● Онлайн")
