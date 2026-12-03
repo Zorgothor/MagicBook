@@ -36,6 +36,7 @@ class MagicBookApp:
         self._creature_windows = {}
         self.bestiary_link_handler = None
         self.bestiary_creature_handler = None
+        self.scene_adder = None
         self.all_var = tk.BooleanVar(value=True)
         self.section_vars = {}
         self.list_spell_map = []
@@ -251,6 +252,7 @@ class MagicBookApp:
             on_open_bestiary=self._open_in_bestiary,
             on_creature=self._open_creature,
             on_bestiary=self._open_bestiary_link,
+            on_add_to_scene=self._add_to_scene,
             on_close=lambda item: self._creature_windows.pop(item, None),
         )
         self._creature_windows[key] = window
@@ -263,6 +265,11 @@ class MagicBookApp:
         handler = getattr(self, "bestiary_creature_handler", None)
         if callable(handler):
             handler(path)
+
+    def _add_to_scene(self, link, name):
+        handler = getattr(self, "scene_adder", None)
+        if callable(handler):
+            handler(link, name)
 
     def _refresh_visible_description(self):
         spell = self.selected_spell
@@ -496,10 +503,16 @@ class MagicBookApp:
         )
         title_box = tk.Frame(header, bg=theme.PAGE)
         title_box.grid(row=0, column=1)
+        name_row = tk.Frame(title_box, bg=theme.PAGE)
+        name_row.pack()
         tk.Label(
-            title_box, text=name, font=theme.FONT_NAME,
+            name_row, text=name, font=theme.FONT_NAME,
             bg=theme.PAGE, fg=theme.ACCENT_DARK
-        ).pack()
+        ).pack(side="left")
+        theme.GhostButton(
+            name_row, text="✎", command=self._rename_character,
+            font=theme.FONT_BODY, padx=6, pady=0,
+        ).pack(side="left", padx=(4, 0))
         tk.Label(
             title_box, text="заклинания персонажа", font=theme.FONT_TINY,
             bg=theme.PAGE, fg=theme.INK_SOFT
@@ -707,6 +720,31 @@ class MagicBookApp:
         self.selected_spell = None
         self._refresh_spells()
         self._set_message(self.description_view, DESCRIPTION_HINT)
+
+    def _rename_character(self):
+        name = self.current_character
+        if not name:
+            return
+        value = simpledialog.askstring(
+            "Изменить имя персонажа",
+            "Новое имя персонажа:",
+            initialvalue=name,
+            parent=self.root,
+        )
+        if value is None:
+            return
+        value = value.strip()
+        if not value or value == name:
+            return
+        if not self.manager.rename_character(name, value):
+            messagebox.showwarning(
+                "Изменить имя персонажа",
+                "Персонаж с именем «{}» уже существует.".format(value),
+                parent=self.root,
+            )
+            return
+        self.current_character = value
+        self._build_character_screen(value)
 
     def _delete_character(self):
         name = self.current_character

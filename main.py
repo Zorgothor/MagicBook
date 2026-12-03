@@ -44,6 +44,7 @@ class AppShell:
         self.frames = {}
         self.tab_vars = {}
         self.current = None
+        self._pending_scene = None
         self._build_header()
 
         self.content = tk.Frame(root, bg=theme.COVER)
@@ -94,10 +95,16 @@ class AppShell:
             self.magic_book = magic_book_ui.MagicBookApp(frame, configure=False)
             self.magic_book.bestiary_link_handler = self.open_bestiary_link
             self.magic_book.bestiary_creature_handler = self.open_bestiary_creature
+            self.magic_book.scene_adder = self.add_creature_to_scene
         elif key == "bestiary":
             self.bestiary = bestiary_section.build(frame)
+            controller = getattr(self.bestiary, "bestiary_section", None)
+            if controller is not None:
+                controller.scene_adder = self.add_creature_to_scene
         elif key == "dm-tools":
-            self.dm_tools = dm_tools_section.build(frame)
+            manager = getattr(getattr(self, "magic_book", None), "manager", None)
+            self.dm_tools = dm_tools_section.build(
+                frame, manager, self.open_bestiary_for_scene)
         else:
             raise KeyError(key)
         self.frames[key] = frame
@@ -106,6 +113,45 @@ class AppShell:
     def _bestiary_controller(self):
         frame = self.frames.get("bestiary")
         return getattr(frame, "bestiary_section", None)
+
+    def _dm_tools_controller(self):
+        frame = self.frames.get("dm-tools")
+        return getattr(frame, "dm_tools_section", None)
+
+    def _ensure_dm_tools(self):
+        controller = self._dm_tools_controller()
+        if controller is None:
+            self._frame_for("dm-tools")
+            controller = self._dm_tools_controller()
+        return controller
+
+    def open_bestiary_for_scene(self, scene_id):
+        """Бестиарий в режиме выбора существа для боевой сцены."""
+        self._pending_scene = scene_id
+        self.show("bestiary")
+        controller = self._bestiary_controller()
+        if controller is not None:
+            controller.start_pick(self._scene_creature_picked)
+
+    def _scene_creature_picked(self, link, name):
+        scene_id = self._pending_scene
+        self._pending_scene = None
+        controller = self._dm_tools_controller()
+        if controller is not None and scene_id:
+            controller.add_creature(scene_id, link, name)
+            self.show("dm-tools")
+            controller.open_scene(scene_id)
+
+    def add_creature_to_scene(self, link, name):
+        controller = self._ensure_dm_tools()
+        if controller is not None:
+            controller.choose_scene(link, name, self.open_dm_scene)
+
+    def open_dm_scene(self, scene_id):
+        controller = self._ensure_dm_tools()
+        self.show("dm-tools")
+        if controller is not None:
+            controller.open_scene(scene_id)
 
     def open_bestiary_link(self, href):
         """Открывает Бестиарий и применяет фильтры из ссылки dnd.su."""
@@ -124,6 +170,11 @@ class AppShell:
     def show(self, key):
         if key not in dict(SECTIONS_ORDER):
             raise KeyError(key)
+        if self.current == "bestiary" and key != "bestiary":
+            controller = self._bestiary_controller()
+            if controller is not None and controller.pick_active:
+                controller.cancel_pick()
+                self._pending_scene = None
         if self.current != key:
             for frame in self.frames.values():
                 frame.pack_forget()

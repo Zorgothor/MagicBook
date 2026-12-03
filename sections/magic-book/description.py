@@ -99,6 +99,21 @@ def runs_text(runs):
     return "".join(str(run.get("text", "")) for run in runs if isinstance(run, dict))
 
 
+def creature_hit_points(blocks):
+    """Максимальное здоровье из карточки существа (поле «Хиты»)."""
+    for block in blocks or []:
+        if not isinstance(block, dict) or block.get("type") != BLOCK_PARAM:
+            continue
+        label = runs_text(block.get("label")).rstrip(":").strip().casefold()
+        if label not in ("хиты", "hit points", "hp"):
+            continue
+        value = runs_text(block.get("value"))
+        match = re.search(r"\d+", value)
+        if match:
+            return int(match.group())
+    return None
+
+
 def blocks_to_text(blocks):
     """Плоское текстовое представление блоков (для тестов и отладки)."""
     lines = []

@@ -308,6 +308,11 @@ class BestiarySection:
         self.status_var = tk.StringVar(value="Проверка связи…")
         self.count_var = tk.StringVar(value="")
         self.notice_var = tk.StringVar(value="")
+        self.pick_var = tk.StringVar(value="")
+        self.search_var = tk.StringVar(value="")
+        self.search_query = ""
+        self.scene_adder = None
+        self._pick_callback = None
         self.filters = {}
         self._allowed_links = None
         self._allowed_names = frozenset()
@@ -333,6 +338,21 @@ class BestiarySection:
         ).pack(side="right", pady=(8, 0))
         theme.hline(page, padx=22, pady=(4, 2))
 
+        search_row = tk.Frame(page, bg=theme.PAGE)
+        search_row.pack(fill="x", padx=22, pady=(2, 2))
+        tk.Label(
+            search_row, text="Поиск:", font=theme.FONT_TINY,
+            bg=theme.PAGE, fg=theme.INK_SOFT,
+        ).pack(side="left", padx=(0, 6))
+        search = tk.Entry(
+            search_row, textvariable=self.search_var, font=theme.FONT_SMALL,
+            bg=theme.PAGE_LIGHT, fg=theme.INK, relief="flat",
+            highlightthickness=1, highlightbackground=theme.GOLD_DARK,
+            highlightcolor=theme.GOLD, insertbackground=theme.INK,
+        )
+        search.pack(side="left", fill="x", expand=True)
+        self.search_var.trace_add("write", self._on_search)
+
         filters = tk.Frame(page, bg=theme.PAGE)
         filters.pack(fill="x", padx=22, pady=(2, 4))
         self.filters = {
@@ -356,6 +376,11 @@ class BestiarySection:
             wraplength=980,
         )
         self.notice_label.pack(fill="x", padx=24, pady=(0, 2))
+        self.pick_label = tk.Label(
+            page, textvariable=self.pick_var, font=theme.FONT_SMALL,
+            bg=theme.PAGE_DEEP, fg=theme.ACCENT_DARK, anchor="w",
+            padx=8, pady=4,
+        )
 
         list_frame = tk.Frame(page, bg=theme.PAGE)
         list_frame.pack(fill="both", expand=True, padx=22, pady=(2, 0))
@@ -386,15 +411,17 @@ class BestiarySection:
         )
 
         self.tree = ttk.Treeview(
-            list_frame, columns=("name", "cr", "size"), show="headings",
+            list_frame, columns=("name", "cr", "size", "add"), show="headings",
             selectmode="browse", style="Bestiary.Treeview",
         )
         self.tree.heading("name", text="СУЩЕСТВО", anchor="w")
         self.tree.heading("cr", text="CR", anchor="center")
         self.tree.heading("size", text="РАЗМЕР", anchor="w")
-        self.tree.column("name", width=520, minwidth=240, anchor="w", stretch=True)
-        self.tree.column("cr", width=90, minwidth=60, anchor="center", stretch=False)
-        self.tree.column("size", width=230, minwidth=120, anchor="w", stretch=True)
+        self.tree.heading("add", text="＋", anchor="center")
+        self.tree.column("name", width=500, minwidth=240, anchor="w", stretch=True)
+        self.tree.column("cr", width=80, minwidth=60, anchor="center", stretch=False)
+        self.tree.column("size", width=210, minwidth=120, anchor="w", stretch=True)
+        self.tree.column("add", width=42, minwidth=42, anchor="center", stretch=False)
         self.tree.tag_configure("even", background=theme.PAGE_LIGHT)
         self.tree.tag_configure("odd", background=theme.PAGE_ALT)
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -418,7 +445,7 @@ class BestiarySection:
         )
         self.status_label.pack(side="bottom", anchor="w", padx=24, pady=(4, 10))
         tk.Label(
-            page, text="Щёлкните по существу, чтобы открыть",
+            page, text="＋ — в боевую сцену · щёлкните, чтобы открыть",
             font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK_SOFT,
         ).pack(side="bottom", anchor="e", padx=24, pady=(4, 10))
         self.status_var.trace_add("write", self._sync_status_color)
@@ -504,6 +531,9 @@ class BestiarySection:
             and (not cr_values or creature.cr in cr_values)
             and (not kinds or any(kind in creature.types for kind in kinds))
             and (not sizes or any(size in creature.sizes for size in sizes))
+            and (not self.search_query
+                 or bestiary_api.normalize_name(creature.name).startswith(
+                     bestiary_api.normalize_name(self.search_query)))
             and self._allowed(creature)
         ]
         self._fill_tree()
@@ -523,6 +553,7 @@ class BestiarySection:
         self._allowed_links = None
         self._allowed_names = frozenset()
         self.notice_var.set("")
+        self.search_var.set("")
         self._apply_filters()
 
     # ---------- Переходы по ссылкам D&D.su ----------
@@ -561,6 +592,7 @@ class BestiarySection:
         self._allowed_links = None
         self._allowed_names = frozenset()
         self.notice_var.set("")
+        self.search_var.set("")
         self._apply_filters()
         if parsed.creature:
             self._open_creature(parsed.creature)
@@ -624,7 +656,7 @@ class BestiarySection:
             self._row_map[row_id] = creature
             self.tree.insert(
                 "", "end", iid=row_id,
-                values=(creature.name, creature.cr, creature.size_text),
+                values=(creature.name, creature.cr, creature.size_text, "＋"),
                 tags=("even" if index % 2 == 0 else "odd",),
             )
         self.tree.yview_moveto(0.0)
@@ -639,21 +671,71 @@ class BestiarySection:
 
     # ---------- Просмотр существа ----------
 
+    def _on_search(self, *args):
+        self.search_query = self.search_var.get().strip().casefold()
+        self._apply_filters()
+
+    def start_pick(self, callback):
+        """Режим выбора существа для боевой сцены."""
+        self.cancel_pick()
+        self._pick_callback = callback
+        self.pick_var.set("Выберите существо для боевой сцены")
+        self.pick_label.pack(fill="x", padx=24, pady=(0, 2),
+                             before=self.message.master)
+
+    def cancel_pick(self):
+        self._pick_callback = None
+        self.pick_var.set("")
+        try:
+            self.pick_label.pack_forget()
+        except Exception:
+            pass
+
+    @property
+    def pick_active(self):
+        return self._pick_callback is not None
+
+    def _pick_row(self, row_id):
+        creature = self._row_map.get(row_id)
+        callback = self._pick_callback
+        if creature is None or callback is None:
+            return
+        self.cancel_pick()
+        callback(creature.link, creature.name)
+
+    def _add_to_scene(self, link, name):
+        if callable(self.scene_adder):
+            self.scene_adder(link, name)
+
     def _on_tree_click(self, event):
         row = self.tree.identify_row(event.y)
-        if row:
-            self.tree.selection_set(row)
-            self._open_row(row)
+        if not row:
+            return
+        if self.tree.identify_column(event.x) == "#4":
+            if self.pick_active:
+                self._pick_row(row)
+            else:
+                self._open_row(row, add=True)
+            return
+        self.tree.selection_set(row)
+        self._open_row(row)
 
     def _open_selected(self, event=None):
         selection = self.tree.selection()
         if selection:
             self._open_row(selection[0])
 
-    def _open_row(self, row_id):
+    def _open_row(self, row_id, add=False):
         creature = self._row_map.get(row_id)
-        if creature is not None:
-            self._open_creature(creature.link)
+        if creature is None:
+            return
+        if self.pick_active:
+            self._pick_row(row_id)
+            return
+        if add:
+            self._add_to_scene(creature.link, creature.name)
+            return
+        self._open_creature(creature.link)
 
     def _open_creature(self, path):
         key = str(path or "").strip()
@@ -678,6 +760,7 @@ class BestiarySection:
             on_error=self._creature_error,
             on_creature=self._open_creature,
             on_bestiary=self.open_external_link,
+            on_add_to_scene=self._add_to_scene,
             on_open_bestiary=self._open_in_bestiary_list,
             on_close=lambda item: self._detail_windows.pop(item, None),
         )

@@ -18,7 +18,7 @@ class CreatureWindow(tk.Toplevel):
     def __init__(self, master, path, name="Существо", blocks=None,
                  fetch=None, on_loaded=None, on_open_bestiary=None,
                  on_creature=None, on_close=None, on_error=None,
-                 on_bestiary=None):
+                 on_bestiary=None, on_add_to_scene=None):
         super().__init__(master)
         self.path = str(path or "").strip()
         self.current_name = str(name or "Существо")
@@ -29,6 +29,7 @@ class CreatureWindow(tk.Toplevel):
         self.on_close = on_close
         self.on_error = on_error
         self.on_bestiary = on_bestiary
+        self.on_add_to_scene = on_add_to_scene
         self._closed = False
         self._has_cached = bool(blocks)
 
@@ -51,6 +52,11 @@ class CreatureWindow(tk.Toplevel):
             head, text="✕", command=self.close,
             fg=theme.ACCENT, padx=10, pady=2,
         ).pack(side="right")
+        if callable(self.on_add_to_scene):
+            theme.GhostButton(
+                head, text="Добавить в боевую сцену", command=self._add_to_scene,
+                font=theme.FONT_TINY, padx=10, pady=3,
+            ).pack(side="right", padx=(0, 6))
         if callable(self.on_open_bestiary):
             theme.GhostButton(
                 head, text="Открыть в бестиарии", command=self._open_in_bestiary,
@@ -129,6 +135,13 @@ class CreatureWindow(tk.Toplevel):
         self.close()
         if callable(self.on_bestiary):
             self.on_bestiary(href)
+
+    def _add_to_scene(self):
+        path = self.path
+        name = self.current_name
+        self.close()
+        if callable(self.on_add_to_scene):
+            self.on_add_to_scene(path, name)
 
     def _open_in_bestiary(self):
         path = self.path

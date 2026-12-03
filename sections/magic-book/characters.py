@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import uuid
 
 from description import (
     blocks_from_stored,
@@ -67,6 +68,13 @@ def _write_json(path, data):
         except Exception:
             pass
         return False
+
+
+def _int_value(value, default=-1):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _data_path():
@@ -137,6 +145,7 @@ class CharacterManager:
         self.characters = []
         self.descriptions = {}
         self.creatures = {}
+        self.scenes = []
         self.path = _data_path()
         self.load()
 
@@ -199,6 +208,127 @@ class CharacterManager:
 
     def list_characters(self):
         return [c.name for c in self.characters]
+
+    # ---------- Боевые сцены ----------
+
+    def list_scenes(self):
+        return list(self.scenes)
+
+    def get_scene(self, scene_id):
+        for scene in self.scenes:
+            if str(scene.get("id") or "") == str(scene_id or ""):
+                return scene
+        return None
+
+    def create_scene(self, name=None):
+        title = str(name or "").strip()
+        if not title:
+            title = "Боевая сцена {}".format(len(self.scenes) + 1)
+        scene = {
+            "id": uuid.uuid4().hex,
+            "name": title,
+            "creatures": [],
+        }
+        self.scenes.append(scene)
+        self.save()
+        return scene
+
+    def rename_scene(self, scene_id, name):
+        scene = self.get_scene(scene_id)
+        title = str(name or "").strip()
+        if scene is None or not title:
+            return None
+        scene["name"] = title
+        self.save()
+        return scene
+
+    def delete_scene(self, scene_id):
+        before = len(self.scenes)
+        self.scenes = [
+            scene for scene in self.scenes
+            if str(scene.get("id") or "") != str(scene_id or "")
+        ]
+        if len(self.scenes) == before:
+            return False
+        self.save()
+        return True
+
+    def delete_scene_creature(self, scene_id, index):
+        scene = self.get_scene(scene_id)
+        if scene is None:
+            return None
+        try:
+            position = int(index)
+        except (TypeError, ValueError):
+            return None
+        creatures = scene.get("creatures") or []
+        if position < 0 or position >= len(creatures):
+            return None
+        del creatures[position]
+        self.save()
+        return scene
+
+    def rename_character(self, old_name, new_name):
+        character = self.get_character(old_name)
+        title = str(new_name or "").strip()
+        if character is None or not title:
+            return False
+        if title != old_name and self.get_character(title) is not None:
+            return False
+        if title == character.name:
+            return True
+        character.name = title
+        self.save()
+        return True
+
+    def add_scene_creature(self, scene_id, link, name, max_hp=None):
+        scene = self.get_scene(scene_id)
+        if scene is None:
+            return None
+        key = creature_path(link) or str(link or "").strip()
+        if not key:
+            return None
+        title = str(name or "").strip() or key
+        try:
+            max_value = int(max_hp)
+        except (TypeError, ValueError):
+            max_value = -1
+        if max_value <= 0:
+            max_value = -1
+        scene.setdefault("creatures", []).append({
+            "link": key,
+            "name": title,
+            "hp": max_value if max_value > 0 else -1,
+            "max_hp": max_value,
+        })
+        self.save()
+        return scene
+
+    def set_scene_creature_hp(self, scene_id, index, hp):
+        scene = self.get_scene(scene_id)
+        if scene is None:
+            return None
+        try:
+            position = int(index)
+        except (TypeError, ValueError):
+            return None
+        creatures = scene.get("creatures") or []
+        if position < 0 or position >= len(creatures):
+            return None
+        creature = creatures[position]
+        try:
+            max_hp = int(creature.get("max_hp"))
+        except (TypeError, ValueError):
+            return None
+        if max_hp <= 0:
+            return None
+        try:
+            value = int(hp)
+        except (TypeError, ValueError):
+            return None
+        creature["hp"] = max(0, min(value, max_hp))
+        self.save()
+        return creature
 
     # ---------- Общее хранилище описаний ----------
 
@@ -327,6 +457,22 @@ class CharacterManager:
                 }
                 for path, item in self.creatures.items()
             },
+            "scenes": [
+                {
+                    "id": str(scene.get("id") or ""),
+                    "name": str(scene.get("name") or ""),
+                    "creatures": [
+                        {
+                            "link": str(item.get("link") or ""),
+                            "name": str(item.get("name") or ""),
+                            "hp": _int_value(item.get("hp", -1)),
+                            "max_hp": _int_value(item.get("max_hp", -1)),
+                        }
+                        for item in scene.get("creatures") or []
+                    ],
+                }
+                for scene in self.scenes
+            ],
         }
         self._backup_current()
         _write_json(self.path, data)
@@ -351,6 +497,7 @@ class CharacterManager:
     def _load_data(self, data):
         descriptions = {}
         creatures = {}
+        scenes = []
         migrated = False
         if isinstance(data, list):
             items = data
@@ -365,6 +512,46 @@ class CharacterManager:
                     blocks = blocks_from_stored(value)
                     if blocks:
                         descriptions[key] = blocks
+            raw_scenes = data.get("scenes") or []
+            if isinstance(raw_scenes, list):
+                for item in raw_scenes:
+                    if not isinstance(item, dict):
+                        continue
+                    scene_id = str(item.get("id") or "").strip() or uuid.uuid4().hex
+                    title = str(item.get("name") or "").strip()
+                    entries = []
+                    for creature in item.get("creatures") or []:
+                        if not isinstance(creature, dict):
+                            continue
+                        path = creature_path(creature.get("link")) or str(
+                            creature.get("link") or "").strip()
+                        if not path:
+                            continue
+                        try:
+                            max_hp = int(creature.get("max_hp"))
+                        except (TypeError, ValueError):
+                            max_hp = -1
+                        if max_hp <= 0:
+                            max_hp = -1
+                        if max_hp > 0:
+                            try:
+                                hp = int(creature.get("hp"))
+                            except (TypeError, ValueError):
+                                hp = max_hp
+                            hp = max(0, min(hp, max_hp))
+                        else:
+                            hp = -1
+                        entries.append({
+                            "link": path,
+                            "name": str(creature.get("name") or "").strip() or path,
+                            "hp": hp,
+                            "max_hp": max_hp,
+                        })
+                    scenes.append({
+                        "id": scene_id,
+                        "name": title or "Боевая сцена {}".format(len(scenes) + 1),
+                        "creatures": entries,
+                    })
             raw_creatures = data.get("creatures") or {}
             if isinstance(raw_creatures, dict):
                 for key, value in raw_creatures.items():
@@ -410,6 +597,7 @@ class CharacterManager:
         self.characters = characters
         self.descriptions = descriptions
         self.creatures = creatures
+        self.scenes = scenes
         self.prune_descriptions()
         self.prune_creatures()
         if migrated:
