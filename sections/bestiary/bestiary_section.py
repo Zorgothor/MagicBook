@@ -56,6 +56,9 @@ class MultiFilter:
         self.button.pack()
         self.button.bind("<Enter>", lambda event: self.button.configure(bg=theme.PAGE_DEEP))
         self.button.bind("<Leave>", lambda event: self.button.configure(bg=theme.PAGE_LIGHT))
+        self.row_height = theme.scaled(self.button, type(self).ROW_HEIGHT)
+        self.max_list_height = theme.scaled(
+            self.button, type(self).MAX_LIST_HEIGHT)
 
     def set_options(self, options):
         self.close()
@@ -123,8 +126,8 @@ class MultiFilter:
             font=theme.FONT_TINY, padx=8, pady=3,
         ).pack(side="right")
 
-        list_height = min(len(self.values) * self.ROW_HEIGHT,
-                          self.MAX_LIST_HEIGHT)
+        list_height = min(len(self.values) * self.row_height,
+                          self.max_list_height)
         list_area = tk.Frame(body, bg=theme.PAGE_LIGHT, height=list_height)
         list_area.pack(fill="x")
         list_area.pack_propagate(False)
@@ -133,7 +136,7 @@ class MultiFilter:
             height=list_height,
         )
         self._canvas = canvas
-        if len(self.values) * self.ROW_HEIGHT > self.MAX_LIST_HEIGHT:
+        if len(self.values) * self.row_height > self.max_list_height:
             scrollbar = ttk.Scrollbar(
                 list_area, orient="vertical", command=canvas.yview,
                 style="Book.Vertical.TScrollbar",
@@ -141,7 +144,7 @@ class MultiFilter:
             scrollbar.pack(side="right", fill="y")
             canvas.configure(yscrollcommand=scrollbar.set)
         canvas.pack(side="left", fill="both", expand=True)
-        canvas.configure(scrollregion=(0, 0, 1000, len(self.values) * self.ROW_HEIGHT))
+        canvas.configure(scrollregion=(0, 0, 1000, len(self.values) * self.row_height))
         canvas.bind("<Configure>", self._on_canvas_configure)
         canvas.bind("<Button-1>", self._on_canvas_click)
         canvas.bind("<Motion>", self._on_canvas_motion)
@@ -149,8 +152,8 @@ class MultiFilter:
         canvas.bind("<MouseWheel>", self._on_wheel)
         footer.lift()
 
-        width = max(self.button.winfo_width(), 266)
-        height = list_height + 36
+        width = max(self.button.winfo_width(), theme.scaled(self.button, 266))
+        height = list_height + theme.scaled(self.button, 36)
         x = self.button.winfo_rootx()
         y = self.button.winfo_rooty() + self.button.winfo_height() + 2
         screen_width = popup.winfo_screenwidth()
@@ -179,7 +182,7 @@ class MultiFilter:
             return
         self._canvas.configure(
             scrollregion=(0, 0, event.width,
-                          len(self.values) * self.ROW_HEIGHT),
+                          len(self.values) * self.row_height),
         )
         self._draw_rows()
 
@@ -190,16 +193,16 @@ class MultiFilter:
         canvas.delete("all")
         width = max(canvas.winfo_width(), 1)
         for index, (value, label) in enumerate(self.values):
-            top = index * self.ROW_HEIGHT
+            top = index * self.row_height
             selected = value in self.selected
             if selected:
                 canvas.create_rectangle(
-                    0, top, width, top + self.ROW_HEIGHT,
+                    0, top, width, top + self.row_height,
                     fill=theme.PAGE_DEEP, outline="",
                 )
             elif index == self._hover_index:
                 canvas.create_rectangle(
-                    0, top, width, top + self.ROW_HEIGHT,
+                    0, top, width, top + self.row_height,
                     fill=theme.PAGE_ALT, outline="",
                 )
             canvas.create_rectangle(
@@ -215,7 +218,7 @@ class MultiFilter:
                     capstyle="round", joinstyle="round",
                 )
             canvas.create_text(
-                36, top + self.ROW_HEIGHT // 2,
+                36, top + self.row_height // 2,
                 text=label, anchor="w", font=theme.FONT_SMALL,
                 fill=theme.INK,
             )
@@ -224,7 +227,7 @@ class MultiFilter:
         if self._canvas is None:
             return -1
         content_y = self._canvas.canvasy(event.y)
-        index = int(content_y // self.ROW_HEIGHT)
+        index = int(content_y // self.row_height)
         if 0 <= index < len(self.values):
             return index
         return -1
@@ -419,9 +422,15 @@ class BestiarySection:
         self.tree.heading("size", text="РАЗМЕР", anchor="w")
         self.tree.heading("add", text="＋", anchor="center")
         self.tree.column("name", width=500, minwidth=240, anchor="w", stretch=True)
-        self.tree.column("cr", width=80, minwidth=60, anchor="center", stretch=False)
-        self.tree.column("size", width=210, minwidth=120, anchor="w", stretch=True)
-        self.tree.column("add", width=42, minwidth=42, anchor="center", stretch=False)
+        self.tree.column("cr", width=theme.scaled(self.root, 80),
+                         minwidth=theme.scaled(self.root, 60),
+                         anchor="center", stretch=False)
+        self.tree.column("size", width=theme.scaled(self.root, 210),
+                         minwidth=theme.scaled(self.root, 120),
+                         anchor="w", stretch=True)
+        self.tree.column("add", width=theme.scaled(self.root, 42),
+                         minwidth=theme.scaled(self.root, 42),
+                         anchor="center", stretch=False)
         self.tree.tag_configure("even", background=theme.PAGE_LIGHT)
         self.tree.tag_configure("odd", background=theme.PAGE_ALT)
         self.tree.grid(row=0, column=0, sticky="nsew")

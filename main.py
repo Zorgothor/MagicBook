@@ -185,10 +185,18 @@ class AppShell:
 
 
 def main():
+    theme.enable_windows_dpi_awareness()
     root = tk.Tk()
     root.title("MagicBook — Книга заклинаний")
-    root.geometry("1120x760")
-    root.minsize(960, 640)
+    width = min(theme.scaled(root, 1120),
+                max(900, root.winfo_screenwidth() - 80))
+    height = min(theme.scaled(root, 760),
+                 max(600, root.winfo_screenheight() - 120))
+    root.geometry("{}x{}".format(width, height))
+    root.minsize(
+        min(theme.scaled(root, 960), width),
+        min(theme.scaled(root, 640), height),
+    )
     AppShell(root)
     root.mainloop()
 

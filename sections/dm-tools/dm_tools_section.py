@@ -304,7 +304,8 @@ class DmToolsSection:
         style.configure(
             "Scenes.Treeview",
             background=theme.PAGE_LIGHT, fieldbackground=theme.PAGE_LIGHT,
-            foreground=theme.INK, rowheight=28, font=theme.FONT_BODY,
+            foreground=theme.INK, rowheight=theme.scaled(self.root, 28),
+            font=theme.FONT_BODY,
             bordercolor=theme.GOLD_DARK,
         )
         style.configure(
@@ -320,8 +321,12 @@ class DmToolsSection:
         tree.heading("hp", text="ЗДОРОВЬЕ", anchor="center")
         tree.heading("delete", text="×", anchor="center")
         tree.column("name", anchor="w", stretch=True)
-        tree.column("hp", width=160, minwidth=130, anchor="center", stretch=False)
-        tree.column("delete", width=42, minwidth=42, anchor="center", stretch=False)
+        tree.column("hp", width=theme.scaled(self.root, 160),
+                    minwidth=theme.scaled(self.root, 130),
+                    anchor="center", stretch=False)
+        tree.column("delete", width=theme.scaled(self.root, 42),
+                    minwidth=theme.scaled(self.root, 42),
+                    anchor="center", stretch=False)
         tree.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(
             frame, orient="vertical", command=tree.yview,
@@ -493,8 +498,10 @@ class DmToolsSection:
             font=theme.FONT_BUTTON, padx=12, pady=7,
         ).pack(side="right", padx=(0, 8))
         top.update_idletasks()
-        width = 430
-        height = max(230, top.winfo_reqheight())
+        width = theme.scaled(top, 430)
+        height = min(
+            max(theme.scaled(top, 230), top.winfo_reqheight()),
+            max(220, top.winfo_screenheight() - 80))
         screen_w = top.winfo_screenwidth()
         screen_h = top.winfo_screenheight()
         x = max(0, min(
@@ -697,8 +704,10 @@ class DmToolsSection:
                 self.open_scene(scene_id)
 
         top.update_idletasks()
-        width = 430
-        height = max(260, top.winfo_reqheight())
+        width = theme.scaled(top, 430)
+        height = min(
+            max(theme.scaled(top, 260), top.winfo_reqheight()),
+            max(240, top.winfo_screenheight() - 80))
         screen_w = top.winfo_screenwidth()
         screen_h = top.winfo_screenheight()
         x = max(0, min(
@@ -732,7 +741,7 @@ class DmToolsSection:
         scenes = self.manager.list_scenes()
         top = tk.Toplevel(self.root)
         top.title("Добавить в боевую сцену")
-        top.geometry("560x520")
+        top.geometry(theme.fit_geometry(top, 560, 520))
         top.configure(bg=theme.COVER)
         top.transient(self.root)
         top.bind("<Escape>", lambda event: top.destroy())

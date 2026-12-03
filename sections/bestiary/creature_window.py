@@ -34,7 +34,7 @@ class CreatureWindow(tk.Toplevel):
         self._has_cached = bool(blocks)
 
         self.title(self.current_name)
-        self.geometry("820x700")
+        self.geometry(theme.fit_geometry(self, 820, 700))
         self.configure(bg=theme.COVER)
         self.transient(master)
         self.protocol("WM_DELETE_WINDOW", self.close)

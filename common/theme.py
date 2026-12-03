@@ -1,5 +1,7 @@
 """Оформление MagicBook «под старую книгу заклинаний»."""
 
+import ctypes
+import os
 import tkinter as tk
 from tkinter import ttk
 
@@ -56,6 +58,48 @@ def lighten(color, amount=0.10):
 
 def darken(color, amount=0.10):
     return _mix(color, "#000000", amount)
+
+
+def enable_windows_dpi_awareness():
+    """Включает системный DPI-awareness до создания окна Tk.
+
+    Без этого Windows растягивает готовое окно как картинку при
+    масштабе 125/150/200%, и текст становится размытым.
+    """
+    if os.name != "nt":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+def dpi_scale(master):
+    """Физический масштаб интерфейса относительно 96 DPI."""
+    try:
+        return max(1.0, float(master.winfo_fpixels("1i")) / 96.0)
+    except Exception:
+        return 1.0
+
+
+def scaled(master, value):
+    """Пиксельный размер с учётом DPI."""
+    return int(round(float(value) * dpi_scale(master)))
+
+
+def fit_geometry(master, width, height, margin_x=80, margin_y=100):
+    """Размер окна с учётом DPI и доступного экрана."""
+    max_width = max(320, int(master.winfo_screenwidth()) - margin_x)
+    max_height = max(240, int(master.winfo_screenheight()) - margin_y)
+    return "{}x{}".format(
+        min(scaled(master, width), max_width),
+        min(scaled(master, height), max_height),
+    )
 
 
 def configure_root(root):
@@ -222,13 +266,13 @@ class CharacterCard(tk.Frame):
         )
         self._name = name
         self._command = command
-        self.configure(width=250, height=118)
+        self.configure(width=scaled(self, 250), height=scaled(self, 118))
         self.pack_propagate(False)
         self._inner = tk.Frame(self, bg=PAGE_LIGHT)
         self._inner.pack(fill="both", expand=True, padx=2, pady=2)
         self._title = tk.Label(
             self._inner, text=name, font=FONT_CARD, bg=PAGE_LIGHT, fg=INK, cursor="hand2",
-            wraplength=200, justify="center"
+            wraplength=scaled(self, 200), justify="center"
         )
         self._title.pack(padx=16, pady=(28, 4))
         self._hint = tk.Label(

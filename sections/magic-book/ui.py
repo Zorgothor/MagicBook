@@ -766,7 +766,7 @@ class MagicBookApp:
     def _open_spell_search(self):
         top = tk.Toplevel(self.root)
         top.title("Добавить заклинание")
-        top.geometry("1000x640")
+        top.geometry(theme.fit_geometry(top, 1000, 640))
         top.configure(bg=theme.COVER)
         top.transient(self.root)
         top.bind("<Escape>", lambda event: top.destroy())
