@@ -23,6 +23,8 @@ import re
 from html import unescape
 from html.parser import HTMLParser
 
+from links import is_bestiary_filter_href
+
 BLOCK_HEAD = "head"
 BLOCK_PARAM = "param"
 BLOCK_PARAGRAPH = "p"
@@ -129,6 +131,7 @@ def _flags(run):
         bool(run.get("italic")),
         bool(run.get("sup")),
         str(run.get("creature") or ""),
+        str(run.get("bestiary") or ""),
     )
 
 
@@ -154,6 +157,9 @@ def _clean_runs(raw):
         creature = str(run.get("creature") or "").strip()
         if creature:
             item["creature"] = creature
+        bestiary = str(run.get("bestiary") or "").strip()
+        if bestiary:
+            item["bestiary"] = bestiary
         items.append(item)
 
     merged = []
@@ -204,6 +210,7 @@ class _DescriptionParser(HTMLParser):
 
         self.creature_mode = bool(creature)
         self.creature_link = None
+        self.bestiary_link = None
         self.skip_span = 0
         self.subsection = False
         self.abilities = None
@@ -240,6 +247,8 @@ class _DescriptionParser(HTMLParser):
             run["sup"] = True
         if self.creature_link:
             run["creature"] = self.creature_link
+        if self.bestiary_link:
+            run["bestiary"] = self.bestiary_link
         target.append(run)
 
     def _append_br(self):
@@ -311,10 +320,13 @@ class _DescriptionParser(HTMLParser):
             return
 
         if tag == "a":
+            href = attrs.get("href")
             if self.creature_link is None:
-                path = creature_path(attrs.get("href"))
+                path = creature_path(href)
                 if path:
                     self.creature_link = path
+                elif self.bestiary_link is None and is_bestiary_filter_href(href):
+                    self.bestiary_link = str(href).strip()
             return
 
         if tag == "br":
@@ -411,6 +423,7 @@ class _DescriptionParser(HTMLParser):
                 self.skip_span = 0
         elif tag == "a":
             self.creature_link = None
+            self.bestiary_link = None
         elif tag == "br":
             return
 
@@ -613,6 +626,9 @@ def _sanitize_runs(raw):
         creature = creature_path(run.get("creature"))
         if creature:
             item["creature"] = creature
+        bestiary = str(run.get("bestiary") or "").strip()
+        if bestiary and is_bestiary_filter_href(bestiary):
+            item["bestiary"] = bestiary
         result.append(item)
     return result
 

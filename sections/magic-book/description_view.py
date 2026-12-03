@@ -30,7 +30,8 @@ FONT_SECTION = ("Georgia", 12, "bold")
 class WrappedText(tk.Text):
     """Текстовый блок, который сам подстраивает высоту под перенос строк."""
 
-    def __init__(self, master, runs, on_creature=None, **kwargs):
+    def __init__(self, master, runs, on_creature=None, on_bestiary=None,
+                 **kwargs):
         super().__init__(
             master,
             wrap="word",
@@ -55,7 +56,9 @@ class WrappedText(tk.Text):
         self._fonts = {}
         self._space = None
         self._on_creature = on_creature
+        self._on_bestiary = on_bestiary
         self._creature_tags = set()
+        self._bestiary_tags = set()
         self.tag_configure("b", font=FONT_BODY_BOLD)
         self.tag_configure("i", font=FONT_BODY_ITALIC)
         self.tag_configure("bi", font=FONT_BODY_BOLD_ITALIC)
@@ -65,6 +68,20 @@ class WrappedText(tk.Text):
         self.tag_configure("supbi", font=FONT_SUP_BOLD, offset=4)
         self.bind("<Motion>", self._on_motion, add="+")
         self.bind("<Leave>", self._reset_cursor, add="+")
+        self._copy_menu = tk.Menu(
+            self, tearoff=False, font=theme.FONT_SMALL,
+            bg=theme.PAGE_LIGHT, fg=theme.INK,
+            activebackground=theme.ACCENT, activeforeground=theme.SELECT_FG,
+        )
+        self._copy_menu.add_command(label="Копировать", command=self._copy_selection)
+        self.bind("<Control-c>", self._copy_selection)
+        self.bind("<Control-C>", self._copy_selection)
+        self.bind("<Control-Insert>", self._copy_selection)
+        # На русской раскладке Ctrl+C может приходить как Cyrillic_es,
+        # поэтому обрабатываем Control+клавиша и по коду клавиши C.
+        self.bind("<Control-KeyPress>", self._on_control_key, add="+")
+        self.bind("<Button-1>", self._take_focus, add="+")
+        self.bind("<Button-3>", self._show_copy_menu, add="+")
 
         self.configure(state="normal")
         for run in self._runs:
@@ -85,9 +102,25 @@ class WrappedText(tk.Text):
         self.tag_bind(tag, "<Button-1>", lambda event, p=path: self._click_creature(p))
         return tag
 
+    def _prepare_bestiary(self, href):
+        """Готовит тег ссылки на Бестиарий с параметрами фильтрации."""
+        tag = "bestiary:" + href
+        if tag in self._bestiary_tags:
+            return tag
+        self._bestiary_tags.add(tag)
+        self.tag_configure(tag, underline=True, foreground=theme.ACCENT)
+        self.tag_bind(tag, "<Button-1>",
+                      lambda event, h=href: self._click_bestiary(h))
+        return tag
+
     def _click_creature(self, path):
         if callable(self._on_creature):
             self._on_creature(path)
+        return "break"
+
+    def _click_bestiary(self, href):
+        if callable(self._on_bestiary):
+            self._on_bestiary(href)
         return "break"
 
     def _on_motion(self, event):
@@ -102,6 +135,44 @@ class WrappedText(tk.Text):
 
     def _reset_cursor(self, event=None):
         self._set_cursor("arrow")
+
+    def _take_focus(self, event=None):
+        """Клик по тексту даёт ему фокус — иначе Ctrl+C не доходит."""
+        try:
+            self.focus_set()
+        except Exception:
+            pass
+        return None
+
+    def _on_control_key(self, event):
+        keysym = str(getattr(event, "keysym", "") or "").lower()
+        if keysym in ("c", "cyrillic_es") or getattr(event, "keycode", None) == 67:
+            return self._copy_selection(event)
+        return None
+
+    def _copy_selection(self, event=None):
+        """Копирует выделение, даже если Text находится в disabled."""
+        try:
+            ranges = self.tag_ranges("sel")
+            if len(ranges) >= 2:
+                value = self.get(ranges[0], ranges[1])
+                if value:
+                    self.clipboard_clear()
+                    self.clipboard_append(value)
+                    return "break"
+        except Exception:
+            pass
+        return None
+
+    def _show_copy_menu(self, event):
+        try:
+            self._copy_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            try:
+                self._copy_menu.grab_release()
+            except Exception:
+                pass
+        return "break"
 
     def _set_cursor(self, value):
         try:
@@ -132,6 +203,9 @@ class WrappedText(tk.Text):
         creature = str(run.get("creature") or "").strip()
         if creature:
             tags.append(self._prepare_creature(creature))
+        bestiary = str(run.get("bestiary") or "").strip()
+        if bestiary:
+            tags.append(self._prepare_bestiary(bestiary))
         return tuple(tags)
 
     def _schedule_fit(self, event=None):
@@ -256,6 +330,12 @@ class DescriptionView(tk.Frame):
         self._blocks = []
         self._message = ""
         self._on_creature = None
+        self._on_bestiary = None
+        self._copy_bind_root = self.winfo_toplevel()
+        self._copy_bind_id = self._copy_bind_root.bind(
+            "<Control-KeyPress>", self._copy_selected_text, add="+"
+        )
+        self.bind("<Destroy>", self._unbind_copy, add="+")
 
         self.canvas = tk.Canvas(
             self, bg=theme.PAGE_LIGHT, bd=0, highlightthickness=0, takefocus=0
@@ -399,14 +479,44 @@ class DescriptionView(tk.Frame):
         return label
 
     def _add_text(self, runs, top=0, bottom=8, inset=0):
-        widget = WrappedText(self.inner, runs, on_creature=self._on_creature)
+        widget = WrappedText(
+            self.inner, runs,
+            on_creature=self._on_creature,
+            on_bestiary=self._on_bestiary,
+        )
         widget.pack(fill="x", padx=(self.pad + inset, self.pad), pady=(top, bottom))
         self._texts.append(widget)
         return widget
 
+    def _unbind_copy(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        try:
+            self._copy_bind_root.unbind(
+                "<Control-KeyPress>", self._copy_bind_id
+            )
+        except Exception:
+            pass
+
+    def _copy_selected_text(self, event):
+        """Запасной путь: копирует выделение, даже если фокус не в Text."""
+        for text in list(self._texts):
+            try:
+                if text.winfo_exists() and text.tag_ranges("sel"):
+                    result = text._on_control_key(event)
+                    if result == "break":
+                        return result
+            except Exception:
+                pass
+        return None
+
     def set_creature_handler(self, handler):
         """Обработчик клика по имени призванного существа."""
         self._on_creature = handler
+
+    def set_bestiary_handler(self, handler):
+        """Обработчик клика по ссылке на Бестиарий с фильтрами."""
+        self._on_bestiary = handler
 
     def set_message(self, text):
         self._message = str(text or "")

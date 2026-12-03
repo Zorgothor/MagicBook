@@ -22,9 +22,10 @@ DESCRIPTION_LOADING = "Загрузка описания…"
 
 
 class MagicBookApp:
-    def __init__(self, root):
+    def __init__(self, root, configure=True):
         self.root = root
-        theme.configure_root(root)
+        if configure:
+            theme.configure_root(root)
         self.manager = CharacterManager()
         self.online = check_internet()
         self.fetched_spells = []
@@ -33,6 +34,8 @@ class MagicBookApp:
         self.current_character = None
         self.selected_spell = None
         self._creature_windows = {}
+        self.bestiary_link_handler = None
+        self.bestiary_creature_handler = None
         self.all_var = tk.BooleanVar(value=True)
         self.section_vars = {}
         self.list_spell_map = []
@@ -49,7 +52,13 @@ class MagicBookApp:
     def _make_description_panel(self, parent):
         view = DescriptionView(parent)
         view.set_creature_handler(self._open_creature)
+        view.set_bestiary_handler(self._open_bestiary_link)
         return view
+
+    def _open_bestiary_link(self, href):
+        handler = getattr(self, "bestiary_link_handler", None)
+        if callable(handler):
+            handler(href)
 
     @staticmethod
     def _set_message(view, value):
@@ -209,20 +218,12 @@ class MagicBookApp:
             pass
 
     def _close_creature(self, path):
-        window = self._creature_windows.pop(path, None)
-        if window is None:
-            return
-        try:
-            window.grab_release()
-        except Exception:
-            pass
-        try:
-            window.destroy()
-        except Exception:
-            pass
+        window = self._creature_windows.get(path)
+        if window is not None:
+            window.close()
 
     def _open_creature(self, path):
-        """Модальное окно с характеристиками призванного существа."""
+        """Единое окно характеристик существа (как в Бестиарии)."""
         key = str(path or "").strip()
         if not key:
             return
@@ -238,88 +239,30 @@ class MagicBookApp:
                 pass
             self._creature_windows.pop(key, None)
 
-        top = tk.Toplevel(self.root)
-        self._creature_windows[key] = top
-        top.title("Существо")
-        top.geometry("820x700")
-        top.configure(bg=theme.COVER)
-        top.transient(self.root)
-        top.protocol("WM_DELETE_WINDOW", lambda k=key: self._close_creature(k))
-        top.bind("<Escape>", lambda event, k=key: self._close_creature(k))
-
-        cover, page = theme.book_page(top)
-        head = tk.Frame(page, bg=theme.PAGE)
-        head.pack(fill="x", padx=22, pady=(14, 2))
-        title_var = tk.StringVar(value="Существо")
-        tk.Label(
-            head, textvariable=title_var, font=theme.FONT_HEADING,
-            bg=theme.PAGE, fg=theme.ACCENT_DARK
-        ).pack(side="left")
-        theme.GhostButton(
-            head, text="✕", command=lambda k=key: self._close_creature(k),
-            fg=theme.ACCENT, padx=10, pady=2,
-        ).pack(side="right")
-        theme.hline(page, padx=22, pady=(4, 6))
-
-        view = self._make_description_panel(page)
-        view.pack(fill="both", expand=True, padx=22, pady=(0, 16))
-
         record = self.manager.get_creature(key)
-        cached_blocks = list((record or {}).get("blocks") or [])
-        if cached_blocks:
-            name = str(record.get("name") or "Существо")
-            title_var.set(name)
-            top.title(name)
-            self._set_description(view, "", cached_blocks)
-        else:
-            self._set_message(view, "Загрузка характеристик…")
-        try:
-            top.grab_set()
-        except Exception:
-            pass
+        name = str((record or {}).get("name") or "Существо")
+        blocks = list((record or {}).get("blocks") or [])
+        from creature_window import CreatureWindow
 
-        if cached_blocks and not self.online:
-            return
+        window = CreatureWindow(
+            self.root, key, name=name, blocks=blocks,
+            fetch=fetch_creature,
+            on_loaded=self._cache_creature,
+            on_open_bestiary=self._open_in_bestiary,
+            on_creature=self._open_creature,
+            on_bestiary=self._open_bestiary_link,
+            on_close=lambda item: self._creature_windows.pop(item, None),
+        )
+        self._creature_windows[key] = window
 
-        result_queue = queue.Queue()
+    def _cache_creature(self, name, link, blocks):
+        self.manager.set_creature(link, name, blocks)
+        self.manager.save()
 
-        def worker():
-            try:
-                ok, creature = fetch_creature(key)
-            except Exception:
-                ok, creature = False, None
-            result_queue.put((ok, creature))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-        def poll():
-            try:
-                ok, creature = result_queue.get_nowait()
-            except queue.Empty:
-                try:
-                    if top.winfo_exists():
-                        top.after(200, poll)
-                except Exception:
-                    pass
-                return
-            try:
-                if not top.winfo_exists() or not view.winfo_exists():
-                    return
-            except Exception:
-                return
-            if ok and creature:
-                self.manager.set_creature(
-                    creature.get("link"), creature.get("name"), creature.get("blocks")
-                )
-                self.manager.save()
-                name = str(creature.get("name") or "Существо")
-                title_var.set(name)
-                top.title(name)
-                self._set_description(view, "", creature.get("blocks"))
-            elif not cached_blocks:
-                self._set_message(view, CONNECTION_ERROR_TEXT)
-
-        top.after(200, poll)
+    def _open_in_bestiary(self, path, name=""):
+        handler = getattr(self, "bestiary_creature_handler", None)
+        if callable(handler):
+            handler(path)
 
     def _refresh_visible_description(self):
         spell = self.selected_spell
@@ -479,16 +422,9 @@ class MagicBookApp:
             self.character_frame = None
         self.main_frame, page = theme.book_page(self.root)
 
-        header = tk.Frame(page, bg=theme.PAGE)
-        header.pack(fill="x", pady=(26, 4))
-        tk.Label(
-            header, text="MagicBook", font=theme.FONT_TITLE,
-            bg=theme.PAGE, fg=theme.ACCENT_DARK
-        ).pack()
-        tk.Label(
-            header, text="Книга заклинаний", font=theme.FONT_SUBTITLE,
-            bg=theme.PAGE, fg=theme.INK_SOFT
-        ).pack(pady=(0, 6))
+        # Плашка MagicBook и переключатель разделов живут в оболочке
+        # приложения, поэтому на странице книги остаётся только орнамент.
+        tk.Frame(page, bg=theme.PAGE, height=14).pack(fill="x")
         theme.ornament(page).pack(pady=(2, 2))
         theme.hline(page)
 

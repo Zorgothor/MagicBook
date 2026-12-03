@@ -162,13 +162,13 @@ class ToggleChip(tk.Label):
     """Кликабельная фишка фильтра."""
 
     def __init__(self, master, text, variable, command=None, **kwargs):
+        kwargs.setdefault("font", FONT_SMALL)
+        kwargs.setdefault("padx", 12)
+        kwargs.setdefault("pady", 5)
         super().__init__(
             master,
             text=text,
-            font=FONT_SMALL,
             bd=0,
-            padx=12,
-            pady=5,
             cursor="hand2",
             highlightthickness=1,
             highlightbackground=GOLD_DARK,

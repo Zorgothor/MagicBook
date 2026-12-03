@@ -118,7 +118,7 @@ def _creature_name(page):
     return name
 
 
-def fetch_creature(path, timeout=20):
+def fetch_creature(path, timeout=20, sites=CREATURE_SITES):
     """Загружает характеристики существа из бестиария.
 
     Сначала пробует редакцию 5e14 (https://5e14.dnd.su), затем основной сайт
@@ -129,7 +129,7 @@ def fetch_creature(path, timeout=20):
     key = creature_path(path)
     if not key:
         return False, None
-    for site in CREATURE_SITES:
+    for site in sites:
         try:
             page = _download(site + key, timeout)
         except Exception:
