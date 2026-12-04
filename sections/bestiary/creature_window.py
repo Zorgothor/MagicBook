@@ -11,6 +11,7 @@ import tkinter as tk
 
 import bestiary_api
 import theme
+from dnd_api import fetch_spell_description
 from description_view import DescriptionView
 
 
@@ -67,6 +68,7 @@ class CreatureWindow(tk.Toplevel):
         self.view = DescriptionView(page)
         self.view.set_creature_handler(self._open_nested)
         self.view.set_bestiary_handler(self._open_bestiary_link)
+        self.view.set_spell_handler(self._open_spell)
         self.view.pack(fill="both", expand=True, padx=22, pady=(0, 16))
         if blocks:
             self.view.set_blocks("", blocks)
@@ -142,6 +144,73 @@ class CreatureWindow(tk.Toplevel):
         self.close()
         if callable(self.on_add_to_scene):
             self.on_add_to_scene(path, name)
+
+    def _open_spell(self, path, name="Заклинание"):
+        """Показывает описание заклинания поверх карточки существа."""
+        key = str(path or "").strip()
+        if not key:
+            return
+        top = tk.Toplevel(self)
+        top.title(str(name or "Заклинание"))
+        top.geometry(theme.fit_geometry(top, 820, 700))
+        top.configure(bg=theme.COVER)
+        top.transient(self)
+        top.bind("<Escape>", lambda event: top.destroy())
+        cover, page = theme.book_page(top)
+        head = tk.Frame(page, bg=theme.PAGE)
+        head.pack(fill="x", padx=22, pady=(14, 2))
+        tk.Label(
+            head, text=str(name or "Заклинание"),
+            font=theme.FONT_HEADING, bg=theme.PAGE,
+            fg=theme.ACCENT_DARK, anchor="w",
+        ).pack(side="left")
+        theme.GhostButton(
+            head, text="✕", command=top.destroy,
+            fg=theme.ACCENT, padx=10, pady=2,
+        ).pack(side="right")
+        theme.hline(page, padx=22, pady=(4, 6))
+        view = DescriptionView(page)
+        view.set_spell_handler(self._open_spell)
+        view.set_creature_handler(self._open_nested)
+        view.pack(fill="both", expand=True, padx=22, pady=(0, 16))
+        view.set_message("Загрузка описания…")
+        try:
+            top.grab_set()
+        except Exception:
+            pass
+
+        result = queue.Queue()
+
+        def worker():
+            try:
+                ok, blocks = fetch_spell_description(key)
+            except Exception:
+                ok, blocks = False, []
+            result.put((ok, blocks))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def poll():
+            try:
+                ok, blocks = result.get_nowait()
+            except queue.Empty:
+                try:
+                    if top.winfo_exists():
+                        top.after(200, poll)
+                except Exception:
+                    pass
+                return
+            try:
+                if not top.winfo_exists():
+                    return
+            except Exception:
+                return
+            if ok and blocks:
+                view.set_blocks("", blocks)
+            else:
+                view.set_message(bestiary_api.CONNECTION_ERROR_TEXT)
+
+        top.after(200, poll)
 
     def _open_in_bestiary(self):
         path = self.path

@@ -534,22 +534,32 @@ class MagicBookApp:
 
         self.section_vars = {}
         self.all_var.set(True)
-        theme.ToggleChip(
-            chips, text=ALL_FILTER, variable=self.all_var, command=self._on_all_changed
-        ).grid(row=0, column=0, padx=4, pady=4, sticky="w")
-        theme.GhostButton(
-            chips, text="✕ Сбросить", command=self._reset_filters,
-            font=theme.FONT_TINY, padx=10, pady=4,
-        ).grid(row=0, column=1, padx=(8, 4), pady=4, sticky="w")
+        chip_rows = [tk.Frame(chips, bg=theme.PAGE),
+                     tk.Frame(chips, bg=theme.PAGE)]
+        chip_rows[0].pack(fill="x")
+        chip_rows[1].pack(fill="x")
 
-        for i, section in enumerate([CURSE_FILTER] + level_sections(), start=2):
+        def place_chip(widget, row):
+            widget.pack(side="left", padx=(0, 8), pady=4)
+
+        place_chip(theme.ToggleChip(
+            chip_rows[0], text=ALL_FILTER, variable=self.all_var,
+            command=self._on_all_changed,
+        ), chip_rows[0])
+        place_chip(theme.GhostButton(
+            chip_rows[0], text="✕ Сбросить", command=self._reset_filters,
+            font=theme.FONT_TINY, padx=10, pady=4,
+        ), chip_rows[0])
+
+        for i, section in enumerate([CURSE_FILTER] + level_sections()):
             var = tk.BooleanVar(value=False)
             self.section_vars[section] = var
             chip = theme.ToggleChip(
-                chips, text=section, variable=var,
+                chip_rows[0] if i < 4 else chip_rows[1],
+                text=section, variable=var,
                 command=lambda s=section, v=var: self._on_section_changed(s, v),
             )
-            chip.grid(row=i // 6, column=i % 6, padx=4, pady=4, sticky="w")
+            place_chip(chip, chip_rows[0] if i < 4 else chip_rows[1])
 
         content = tk.Frame(page, bg=theme.PAGE)
         content.pack(fill="both", expand=True, padx=24, pady=(8, 0))

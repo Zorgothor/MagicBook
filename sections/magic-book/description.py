@@ -33,6 +33,7 @@ BLOCK_LIST = "list"
 BLOCK_TABLE = "table"
 
 _CREATURE_PATH = re.compile(r"^/(?:homebrew/)?bestiary/\d[^/?#]*/?$", re.IGNORECASE)
+_SPELL_PATH = re.compile(r"^/(?:homebrew/)?spells/\d[^/?#]*/?$", re.IGNORECASE)
 _ABSOLUTE_URL = re.compile(r"^https?://([^/]+)(/.*)$", re.IGNORECASE)
 
 
@@ -55,6 +56,25 @@ def creature_path(href):
     if "?" in value:
         return ""
     if not _CREATURE_PATH.match(value):
+        return ""
+    return value if value.endswith("/") else value + "/"
+
+
+def spell_path(href):
+    """Нормализует ссылку на заклинание в путь вида /spells/307-light/."""
+    value = unescape(str(href or "")).strip()
+    if value.startswith("//"):
+        value = "http:" + value
+    match = _ABSOLUTE_URL.match(value)
+    if match:
+        host = match.group(1).lower()
+        if host != "dnd.su" and not host.endswith(".dnd.su"):
+            return ""
+        value = match.group(2)
+    value = value.split("#", 1)[0]
+    if "?" in value:
+        return ""
+    if not _SPELL_PATH.match(value):
         return ""
     return value if value.endswith("/") else value + "/"
 
@@ -146,6 +166,7 @@ def _flags(run):
         bool(run.get("italic")),
         bool(run.get("sup")),
         str(run.get("creature") or ""),
+        str(run.get("spell") or ""),
         str(run.get("bestiary") or ""),
     )
 
@@ -172,6 +193,9 @@ def _clean_runs(raw):
         creature = str(run.get("creature") or "").strip()
         if creature:
             item["creature"] = creature
+        spell = str(run.get("spell") or "").strip()
+        if spell:
+            item["spell"] = spell
         bestiary = str(run.get("bestiary") or "").strip()
         if bestiary:
             item["bestiary"] = bestiary
@@ -225,6 +249,7 @@ class _DescriptionParser(HTMLParser):
 
         self.creature_mode = bool(creature)
         self.creature_link = None
+        self.spell_link = None
         self.bestiary_link = None
         self.skip_span = 0
         self.subsection = False
@@ -262,6 +287,8 @@ class _DescriptionParser(HTMLParser):
             run["sup"] = True
         if self.creature_link:
             run["creature"] = self.creature_link
+        if self.spell_link:
+            run["spell"] = self.spell_link
         if self.bestiary_link:
             run["bestiary"] = self.bestiary_link
         target.append(run)
@@ -340,8 +367,12 @@ class _DescriptionParser(HTMLParser):
                 path = creature_path(href)
                 if path:
                     self.creature_link = path
-                elif self.bestiary_link is None and is_bestiary_filter_href(href):
-                    self.bestiary_link = str(href).strip()
+                else:
+                    spell = spell_path(href)
+                    if spell:
+                        self.spell_link = spell
+                    elif self.bestiary_link is None and is_bestiary_filter_href(href):
+                        self.bestiary_link = str(href).strip()
             return
 
         if tag == "br":
@@ -438,6 +469,7 @@ class _DescriptionParser(HTMLParser):
                 self.skip_span = 0
         elif tag == "a":
             self.creature_link = None
+            self.spell_link = None
             self.bestiary_link = None
         elif tag == "br":
             return
@@ -641,6 +673,9 @@ def _sanitize_runs(raw):
         creature = creature_path(run.get("creature"))
         if creature:
             item["creature"] = creature
+        spell = spell_path(run.get("spell"))
+        if spell:
+            item["spell"] = spell
         bestiary = str(run.get("bestiary") or "").strip()
         if bestiary and is_bestiary_filter_href(bestiary):
             item["bestiary"] = bestiary

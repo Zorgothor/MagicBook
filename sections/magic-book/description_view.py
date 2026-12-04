@@ -31,7 +31,7 @@ class WrappedText(tk.Text):
     """Текстовый блок, который сам подстраивает высоту под перенос строк."""
 
     def __init__(self, master, runs, on_creature=None, on_bestiary=None,
-                 **kwargs):
+                 on_spell=None, **kwargs):
         super().__init__(
             master,
             wrap="word",
@@ -57,8 +57,10 @@ class WrappedText(tk.Text):
         self._space = None
         self._on_creature = on_creature
         self._on_bestiary = on_bestiary
+        self._on_spell = on_spell
         self._creature_tags = set()
         self._bestiary_tags = set()
+        self._spell_tags = set()
         self.tag_configure("b", font=FONT_BODY_BOLD)
         self.tag_configure("i", font=FONT_BODY_ITALIC)
         self.tag_configure("bi", font=FONT_BODY_BOLD_ITALIC)
@@ -113,9 +115,25 @@ class WrappedText(tk.Text):
                       lambda event, h=href: self._click_bestiary(h))
         return tag
 
+    def _prepare_spell(self, path, name=""):
+        """Готовит тег ссылки на заклинание: подчёркивание и клик."""
+        tag = "spell:" + path
+        if tag in self._spell_tags:
+            return tag
+        self._spell_tags.add(tag)
+        self.tag_configure(tag, underline=True, foreground=theme.ACCENT)
+        self.tag_bind(tag, "<Button-1>",
+                      lambda event, p=path, n=name: self._click_spell(p, n))
+        return tag
+
     def _click_creature(self, path):
         if callable(self._on_creature):
             self._on_creature(path)
+        return "break"
+
+    def _click_spell(self, path, text=""):
+        if callable(self._on_spell):
+            self._on_spell(path, text)
         return "break"
 
     def _click_bestiary(self, href):
@@ -129,7 +147,11 @@ class WrappedText(tk.Text):
             tags = self.tag_names(index)
         except Exception:
             return None
-        target = next((tag for tag in tags if tag.startswith("creature:")), None)
+        target = next(
+            (tag for tag in tags
+             if tag.startswith("creature:") or tag.startswith("spell:")),
+            None,
+        )
         self._set_cursor("hand2" if target else "arrow")
         return None
 
@@ -203,6 +225,10 @@ class WrappedText(tk.Text):
         creature = str(run.get("creature") or "").strip()
         if creature:
             tags.append(self._prepare_creature(creature))
+        spell = str(run.get("spell") or "").strip()
+        if spell and callable(self._on_spell):
+            tags.append(self._prepare_spell(
+                spell, str(run.get("text") or "").strip()))
         bestiary = str(run.get("bestiary") or "").strip()
         if bestiary:
             tags.append(self._prepare_bestiary(bestiary))
@@ -331,6 +357,7 @@ class DescriptionView(tk.Frame):
         self._message = ""
         self._on_creature = None
         self._on_bestiary = None
+        self._on_spell = None
         self._copy_bind_root = self.winfo_toplevel()
         self._copy_bind_id = self._copy_bind_root.bind(
             "<Control-KeyPress>", self._copy_selected_text, add="+"
@@ -355,6 +382,7 @@ class DescriptionView(tk.Frame):
         self.inner.bind("<Configure>", self._on_inner_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         self._wheel_widgets = set()
+        self._scroll_update_pending = False
 
         self.set_message("")
 
@@ -410,8 +438,35 @@ class DescriptionView(tk.Frame):
             return None
 
     def _on_inner_configure(self, event=None):
+        self._schedule_scroll_update()
+
+    def _schedule_scroll_update(self):
+        if self._scroll_update_pending:
+            return
+        self._scroll_update_pending = True
         try:
-            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+            self.after_idle(self._update_scrollregion)
+        except Exception:
+            self._scroll_update_pending = False
+
+    def _update_scrollregion(self):
+        self._scroll_update_pending = False
+        try:
+            if not self.canvas.winfo_exists():
+                return
+            width = max(1, self.canvas.winfo_width())
+            viewport = max(1, self.canvas.winfo_height())
+            content = max(self.inner.winfo_reqheight(),
+                          self.inner.winfo_height())
+            if content <= viewport + 1:
+                self.canvas.configure(scrollregion=(0, 0, width, viewport))
+                self.canvas.yview_moveto(0)
+                if self.scroll.winfo_manager():
+                    self.scroll.pack_forget()
+            else:
+                if not self.scroll.winfo_manager():
+                    self.scroll.pack(side="right", fill="y")
+                self.canvas.configure(scrollregion=(0, 0, width, content))
         except Exception:
             pass
 
@@ -424,6 +479,7 @@ class DescriptionView(tk.Frame):
             pass
         self._apply_width()
         self._schedule_fit_all()
+        self._schedule_scroll_update()
 
     def _apply_width(self):
         width = self._width or self.canvas.winfo_width()
@@ -483,6 +539,7 @@ class DescriptionView(tk.Frame):
             self.inner, runs,
             on_creature=self._on_creature,
             on_bestiary=self._on_bestiary,
+            on_spell=self._on_spell,
         )
         widget.pack(fill="x", padx=(self.pad + inset, self.pad), pady=(top, bottom))
         self._texts.append(widget)
@@ -518,6 +575,10 @@ class DescriptionView(tk.Frame):
         """Обработчик клика по ссылке на Бестиарий с фильтрами."""
         self._on_bestiary = handler
 
+    def set_spell_handler(self, handler):
+        """Обработчик клика по ссылке на заклинание."""
+        self._on_spell = handler
+
     def set_message(self, text):
         self._message = str(text or "")
         self._title = ""
@@ -529,6 +590,7 @@ class DescriptionView(tk.Frame):
             )
         self._apply_width()
         self._bind_wheel()
+        self._schedule_scroll_update()
 
     def set_blocks(self, title, blocks):
         self._message = ""
@@ -574,6 +636,7 @@ class DescriptionView(tk.Frame):
                 self._add_table(block.get("rows") or [], bool(block.get("header")))
         self._apply_width()
         self._bind_wheel()
+        self._schedule_scroll_update()
 
     def _add_table(self, rows, header):
         rows = [row for row in rows if isinstance(row, list)]

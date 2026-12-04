@@ -27,6 +27,7 @@ import theme  # noqa: E402
 import ui as magic_book_ui  # noqa: E402
 import bestiary_section  # noqa: E402
 import dm_tools_section  # noqa: E402
+import updates  # noqa: E402
 
 SECTIONS_ORDER = (
     ("magic-book", "Книга заклинаний"),
@@ -198,6 +199,7 @@ def main():
         min(theme.scaled(root, 640), height),
     )
     AppShell(root)
+    updates.check_for_updates(root)
     root.mainloop()
 
 
