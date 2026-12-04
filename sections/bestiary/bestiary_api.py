@@ -194,6 +194,24 @@ def normalize_name(name):
     return re.sub(r"^[^0-9a-zа-я]+", "", value)
 
 
+def matches_name(name, query):
+    """Проверяет, что в названии есть все слова запроса.
+
+    Порядок слов и регистр не важны: "дракон красный" найдёт
+    "Древний Красный Дракон". Сравнение идёт по подстроке, поэтому
+    запрос может быть любым словом названия, а не только его началом.
+    """
+    value = str(name or "").casefold().replace("ё", "е")
+    tokens = [
+        token.replace("ё", "е")
+        for token in str(query or "").casefold().split()
+        if token
+    ]
+    if not tokens:
+        return True
+    return all(token in value for token in tokens)
+
+
 def cr_sort_key(cr):
     """Сортировка CR: числа по возрастанию, неизвестные значения в конце."""
     value = str(cr or "").strip()

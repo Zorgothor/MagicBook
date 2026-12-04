@@ -540,9 +540,8 @@ class BestiarySection:
             and (not cr_values or creature.cr in cr_values)
             and (not kinds or any(kind in creature.types for kind in kinds))
             and (not sizes or any(size in creature.sizes for size in sizes))
-            and (not self.search_query
-                 or bestiary_api.normalize_name(creature.name).startswith(
-                     bestiary_api.normalize_name(self.search_query)))
+            and bestiary_api.matches_name(
+                creature.name, self.search_query)
             and self._allowed(creature)
         ]
         self._fill_tree()

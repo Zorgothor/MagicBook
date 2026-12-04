@@ -47,16 +47,25 @@ def sorted_sections(sections):
 
 
 def search_spells(spells, query):
-    """Поиск предложений на основе префикса, введённого пользователем.
+    """Поиск по всем словам названия, а не только по его началу.
 
-    Регистр не учитывается: "Огн" или "огн" -> "Огненный шар", "Огненная стена" и т.д.
+    Регистр не учитывается, порядок слов в запросе не важен:
+    "шар" найдёт "Огненный шар", а "красный дракон" — "Древний
+    Красный Дракон".
     """
-    q = (query or "").strip().lower()
-    if not q:
+    tokens = [
+        token.replace("ё", "е")
+        for token in str(query or "").casefold().split()
+    ]
+    if not tokens:
         return []
-    needle = q.lower()
-    found = [s for s in spells if s.name.lower().startswith(needle)]
-    return sorted(found, key=lambda s: s.name.lower())
+
+    found = []
+    for spell in spells:
+        name = str(getattr(spell, "name", "") or "").casefold().replace("ё", "е")
+        if all(token in name for token in tokens):
+            found.append(spell)
+    return sorted(found, key=lambda s: str(s.name).casefold())
 
 
 def filter_spells(spells, selected):
