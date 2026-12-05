@@ -16,6 +16,26 @@ from spells import Spell
 
 SAVE_VERSION = 2
 BACKUP_SUFFIX = ".backup.json"
+MAX_INITIATIVE = 99
+
+
+def _initiative_value(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(number, MAX_INITIATIVE))
+
+
+def _scene_sort_key(creature):
+    return (-_initiative_value(creature.get("initiative")),
+            str(creature.get("name") or "").casefold())
+
+
+def _sort_scene_creatures(scene):
+    creatures = scene.get("creatures")
+    if isinstance(creatures, list):
+        creatures.sort(key=_scene_sort_key)
 
 
 def _backup_path(path):
@@ -296,11 +316,42 @@ class CharacterManager:
         if max_value <= 0:
             max_value = -1
         scene.setdefault("creatures", []).append({
+            "id": uuid.uuid4().hex,
+            "type": "creature",
             "link": key,
             "name": title,
             "hp": max_value if max_value > 0 else -1,
             "max_hp": max_value,
+            "dead": False,
+            "initiative": 0,
         })
+        _sort_scene_creatures(scene)
+        self.save()
+        return scene
+
+    def add_scene_player(self, scene_id, name, max_hp):
+        """Добавляет игрока в сцену без записи в Бестиарий."""
+        scene = self.get_scene(scene_id)
+        title = str(name or "").strip()
+        if scene is None or not title:
+            return None
+        try:
+            maximum = int(max_hp)
+        except (TypeError, ValueError):
+            return None
+        if maximum <= 0:
+            return None
+        scene.setdefault("creatures", []).append({
+            "id": uuid.uuid4().hex,
+            "type": "player",
+            "link": "",
+            "name": title,
+            "hp": maximum,
+            "max_hp": maximum,
+            "dead": False,
+            "initiative": 0,
+        })
+        _sort_scene_creatures(scene)
         self.save()
         return scene
 
@@ -327,8 +378,48 @@ class CharacterManager:
         except (TypeError, ValueError):
             return None
         creature["hp"] = max(0, min(value, max_hp))
+        creature["dead"] = creature["hp"] <= 0
         self.save()
         return creature
+
+    def set_scene_creature_initiative(self, scene_id, index, initiative):
+        scene = self.get_scene(scene_id)
+        if scene is None:
+            return None
+        try:
+            position = int(index)
+        except (TypeError, ValueError):
+            return None
+        creatures = scene.get("creatures") or []
+        if position < 0 or position >= len(creatures):
+            return None
+        creatures[position]["initiative"] = _initiative_value(initiative)
+        _sort_scene_creatures(scene)
+        self.save()
+        return scene
+
+    def set_scene_creature_initiative_by_id(self, scene_id, creature_id,
+                                            initiative):
+        scene = self.get_scene(scene_id)
+        if scene is None or not creature_id:
+            return None
+        for creature in scene.get("creatures") or []:
+            if str(creature.get("id") or "") == str(creature_id):
+                creature["initiative"] = _initiative_value(initiative)
+                _sort_scene_creatures(scene)
+                self.save()
+                return scene
+        return None
+
+    def clear_scene_initiative(self, scene_id):
+        scene = self.get_scene(scene_id)
+        if scene is None:
+            return None
+        for creature in scene.get("creatures") or []:
+            creature["initiative"] = 0
+        _sort_scene_creatures(scene)
+        self.save()
+        return scene
 
     # ---------- Общее хранилище описаний ----------
 
@@ -463,10 +554,17 @@ class CharacterManager:
                     "name": str(scene.get("name") or ""),
                     "creatures": [
                         {
+                            "id": str(item.get("id") or uuid.uuid4().hex),
+                            "type": "player" if str(
+                                item.get("type") or "") == "player"
+                                    else "creature",
                             "link": str(item.get("link") or ""),
                             "name": str(item.get("name") or ""),
                             "hp": _int_value(item.get("hp", -1)),
                             "max_hp": _int_value(item.get("max_hp", -1)),
+                            "dead": bool(item.get("dead", False)),
+                            "initiative": _initiative_value(
+                                item.get("initiative")),
                         }
                         for item in scene.get("creatures") or []
                     ],
@@ -523,9 +621,12 @@ class CharacterManager:
                     for creature in item.get("creatures") or []:
                         if not isinstance(creature, dict):
                             continue
+                        kind = "player" if str(
+                            creature.get("type") or "") == "player" \
+                            else "creature"
                         path = creature_path(creature.get("link")) or str(
                             creature.get("link") or "").strip()
-                        if not path:
+                        if not path and kind != "player":
                             continue
                         try:
                             max_hp = int(creature.get("max_hp"))
@@ -541,17 +642,36 @@ class CharacterManager:
                             hp = max(0, min(hp, max_hp))
                         else:
                             hp = -1
+                        title_value = str(creature.get("name") or "").strip()
+                        if not title_value and kind != "player":
+                            title_value = path
+                        if not title_value:
+                            continue
+                        identifier = str(creature.get("id") or "").strip()
+                        if not identifier:
+                            identifier = uuid.uuid4().hex
+                            migrated = True
+                        initiative = _initiative_value(
+                            creature.get("initiative"))
+                        if "initiative" not in creature:
+                            migrated = True
                         entries.append({
+                            "id": identifier,
+                            "type": kind,
                             "link": path,
-                            "name": str(creature.get("name") or "").strip() or path,
+                            "name": title_value,
                             "hp": hp,
                             "max_hp": max_hp,
+                            "dead": max_hp > 0 and hp <= 0,
+                            "initiative": initiative,
                         })
-                    scenes.append({
+                    scene_value = {
                         "id": scene_id,
                         "name": title or "Боевая сцена {}".format(len(scenes) + 1),
                         "creatures": entries,
-                    })
+                    }
+                    _sort_scene_creatures(scene_value)
+                    scenes.append(scene_value)
             raw_creatures = data.get("creatures") or {}
             if isinstance(raw_creatures, dict):
                 for key, value in raw_creatures.items():

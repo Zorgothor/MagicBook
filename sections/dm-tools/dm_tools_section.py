@@ -14,7 +14,7 @@ from description import creature_hit_points, creature_path
 TITLE = "Инструменты Мастера"
 SCENES_TITLE = "Боевые сцены"
 EMPTY_SCENES = "Сцен пока нет. Создайте первую боевую сцену."
-EMPTY_CREATURES = "В сцене пока нет существ."
+EMPTY_CREATURES = "В сцене пока нет участников."
 
 _NUMBER_SUFFIX = re.compile(r"\s+№\s*\d+\s*$")
 
@@ -48,6 +48,37 @@ def scene_creature_dead(creature):
     if max_hp <= 0:
         return False
     return _scene_int(creature.get("hp"), max_hp) <= 0
+
+
+def scene_creature_is_player(creature):
+    if not isinstance(creature, dict):
+        return False
+    return str(creature.get("type") or "") == "player"
+
+
+def scene_creature_initiative(creature):
+    if not isinstance(creature, dict):
+        return 0
+    return max(0, min(_scene_int(creature.get("initiative"), 0), 99))
+
+
+def scene_initiative_visible(creature):
+    """Участник показывается в порядке инициативы."""
+    if scene_creature_initiative(creature) <= 0:
+        return False
+    if scene_creature_is_player(creature):
+        return True
+    return not scene_creature_dead(creature)
+
+
+def scene_initiative_order(creatures):
+    items = [item for item in (creatures or [])
+             if isinstance(item, dict) and scene_initiative_visible(item)]
+    items.sort(key=lambda item: (
+        -scene_creature_initiative(item),
+        str(item.get("name") or "").casefold(),
+    ))
+    return items
 
 
 def scene_creature_labels(creatures):
@@ -92,6 +123,8 @@ class DmToolsSection:
         self._hp_cache = {}
         self._hp_loading = set()
         self._detail_windows = {}
+        self.initiative_open = False
+        self._initiative_scene_id = None
         self._build(parent)
 
     def _build(self, parent):
@@ -130,28 +163,53 @@ class DmToolsSection:
     def _scroll_area(self):
         holder = tk.Frame(self.body, bg=theme.PAGE)
         holder.pack(fill="both", expand=True)
+        holder.rowconfigure(0, weight=1)
+        holder.columnconfigure(0, weight=1)
         canvas = tk.Canvas(holder, bg=theme.PAGE, highlightthickness=0, bd=0)
         scroll = ttk.Scrollbar(
             holder, orient="vertical", command=canvas.yview,
             style="Book.Vertical.TScrollbar",
         )
         canvas.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
         inner = tk.Frame(canvas, bg=theme.PAGE)
         window = canvas.create_window((0, 0), window=inner, anchor="nw")
-        inner.bind("<Configure>", lambda event: canvas.configure(
-            scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(
-            window, width=event.width))
+
+        def update_scrollbar(event=None):
+            try:
+                content_height = max(1, inner.winfo_reqheight())
+                viewport_height = max(1, canvas.winfo_height())
+                viewport_width = max(1, canvas.winfo_width())
+            except tk.TclError:
+                return
+            if viewport_height <= 10:
+                return
+            canvas.configure(
+                scrollregion=(0, 0, viewport_width, content_height))
+            if content_height > viewport_height + 1:
+                if not scroll.winfo_ismapped():
+                    scroll.grid()
+            else:
+                if scroll.winfo_ismapped():
+                    scroll.grid_remove()
+                canvas.yview_moveto(0.0)
+
+        inner.bind("<Configure>", update_scrollbar)
+        canvas.bind("<Configure>", lambda event: (
+            canvas.itemconfigure(window, width=event.width),
+            update_scrollbar()))
         canvas.bind("<MouseWheel>", lambda event: canvas.yview_scroll(
             -1 if event.delta > 0 else 1, "units"))
+        canvas.after_idle(update_scrollbar)
         return inner
 
     # ---------- Экран инструментов ----------
 
     def _show_tools(self):
         self.current_scene_id = None
+        self.initiative_open = False
+        self._initiative_scene_id = None
         self._clear_body()
         tk.Label(
             self.body, text="ДОСТУПНЫЕ ИНСТРУМЕНТЫ", font=theme.FONT_SMALL,
@@ -173,6 +231,8 @@ class DmToolsSection:
 
     def _show_main(self):
         self.current_scene_id = None
+        self.initiative_open = False
+        self._initiative_scene_id = None
         self._clear_body()
         theme.GhostButton(
             self.body, text="‹ К инструментам", command=self._show_tools,
@@ -215,7 +275,7 @@ class DmToolsSection:
         title.pack(fill="x", padx=(14, 48), pady=(10, 2))
         count = len(scene.get("creatures") or [])
         hint = tk.Label(
-            card, text="{} существ · открыть  →".format(count),
+            card, text="{} участников · открыть  →".format(count),
             font=theme.FONT_TINY, bg=theme.PAGE_LIGHT, fg=theme.INK_SOFT,
             anchor="w", cursor="hand2",
         )
@@ -247,6 +307,9 @@ class DmToolsSection:
             self._show_main()
             return
         self.current_scene_id = scene_id
+        if self._initiative_scene_id != scene_id:
+            self.initiative_open = False
+            self._initiative_scene_id = scene_id
         self._clear_body()
 
         head = tk.Frame(self.body, bg=theme.PAGE)
@@ -261,7 +324,7 @@ class DmToolsSection:
             font=theme.FONT_BODY, padx=7, pady=1,
         ).pack(side="left", padx=(6, 0))
         tk.Label(
-            head, text="{} существ".format(len(scene.get("creatures") or [])),
+            head, text="{} участников".format(len(scene.get("creatures") or [])),
             font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK_SOFT,
         ).pack(side="right", pady=(8, 0))
 
@@ -274,14 +337,28 @@ class DmToolsSection:
             font=theme.FONT_TINY, padx=12, pady=5,
         ).pack(side="left")
         theme.GhostButton(
+            nav,
+            text="Скрыть порядок инициативы" if self.initiative_open
+            else "Показать порядок инициативы",
+            command=lambda: self._toggle_initiative(scene_id),
+            font=theme.FONT_TINY, padx=10, pady=5,
+        ).pack(side="left", padx=(8, 0))
+        theme.GhostButton(
             nav, text="✕ Удалить сцену", fg=theme.ACCENT,
             command=lambda: self._delete_scene(scene_id),
             font=theme.FONT_TINY, padx=10, pady=5,
         ).pack(side="right")
+        add_row = tk.Frame(actions, bg=theme.PAGE)
+        add_row.pack(fill="x", pady=(5, 0))
         theme.BookButton(
-            actions, text="+ Добавить существо", command=self._add_creature,
-            font=theme.FONT_BUTTON, padx=12, pady=6,
-        ).pack(fill="x", pady=(5, 0))
+            add_row, text="+ Добавить существо", command=self._add_creature,
+            font=theme.FONT_BUTTON, padx=10, pady=6,
+        ).pack(side="left", fill="x", expand=True)
+        theme.BookButton(
+            add_row, text="+ Добавить игрока",
+            command=lambda: self._add_player(scene_id),
+            font=theme.FONT_BUTTON, padx=10, pady=6,
+        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
         tk.Label(
             self.body,
             text="Нажмите на имя, чтобы открыть описание; на HP — изменить здоровье.",
@@ -296,68 +373,343 @@ class DmToolsSection:
             ).pack(expand=True)
             return
 
-        frame = tk.Frame(self.body, bg=theme.PAGE)
-        frame.pack(fill="both", expand=True)
-        frame.rowconfigure(0, weight=1)
-        frame.columnconfigure(0, weight=1)
-        style = ttk.Style(self.root)
-        style.configure(
-            "Scenes.Treeview",
-            background=theme.PAGE_LIGHT, fieldbackground=theme.PAGE_LIGHT,
-            foreground=theme.INK, rowheight=theme.scaled(self.root, 28),
-            font=theme.FONT_BODY,
-            bordercolor=theme.GOLD_DARK,
-        )
-        style.configure(
-            "Scenes.Treeview.Heading",
-            background=theme.PAGE_DEEP, foreground=theme.ACCENT_DARK,
-            font=theme.FONT_SMALL, relief="flat",
-        )
-        tree = ttk.Treeview(
-            frame, columns=("name", "hp", "delete"), show="headings",
-            selectmode="none", style="Scenes.Treeview",
-        )
-        tree.heading("name", text="СУЩЕСТВО", anchor="w")
-        tree.heading("hp", text="ЗДОРОВЬЕ", anchor="center")
-        tree.heading("delete", text="×", anchor="center")
-        tree.column("name", anchor="w", stretch=True)
-        tree.column("hp", width=theme.scaled(self.root, 160),
-                    minwidth=theme.scaled(self.root, 130),
-                    anchor="center", stretch=False)
-        tree.column("delete", width=theme.scaled(self.root, 42),
-                    minwidth=theme.scaled(self.root, 42),
-                    anchor="center", stretch=False)
-        tree.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(
-            frame, orient="vertical", command=tree.yview,
-            style="Book.Vertical.TScrollbar",
-        )
-        scroll.grid(row=0, column=1, sticky="ns")
-        tree.configure(yscrollcommand=scroll.set)
+        if self.initiative_open:
+            self._build_initiative_panel(scene)
+
+        header = tk.Frame(self.body, bg=theme.PAGE)
+        header.pack(fill="x", pady=(2, 2))
+        tk.Label(
+            header, text="Инициатива", font=theme.FONT_TINY,
+            bg=theme.PAGE, fg=theme.INK_SOFT,
+        ).pack(side="left", padx=(4, 0))
+        tk.Label(
+            header, text="Участник", font=theme.FONT_TINY,
+            bg=theme.PAGE, fg=theme.INK_SOFT,
+        ).pack(side="left", padx=(14, 0))
+
+        inner = self._scroll_area()
         labels = scene_creature_labels(creatures)
-        for index, label in enumerate(labels):
-            tags = ["even" if index % 2 == 0 else "odd"]
-            if scene_creature_dead(creatures[index]):
-                tags.append("dead")
-            tree.insert(
-                "", "end", iid=str(index),
-                values=(label,
-                        scene_creature_hp_text(creatures[index]) + "  ✎",
-                        "✕"),
-                tags=tuple(tags),
-            )
-        tree.tag_configure("even", background=theme.PAGE_LIGHT)
-        tree.tag_configure("odd", background=theme.PAGE_ALT)
-        tree.tag_configure("dead", foreground=theme.INK_SOFT)
-        tree.bind(
-            "<ButtonRelease-1>",
-            lambda event: self._scene_tree_click(event, tree, scene_id),
-        )
-        tree.bind(
-            "<Motion>",
-            lambda event: self._scene_tree_hover(event, tree),
-        )
+        for index, creature in enumerate(creatures):
+            self._participant_row(inner, scene_id, index, creature,
+                                  labels[index])
+        self._bind_wheel(inner, inner.master)
         self._ensure_scene_health(scene)
+
+    def _participant_row(self, parent, scene_id, index, creature, label):
+        dead = scene_creature_dead(creature)
+        background = theme.PAGE_ALT if index % 2 else theme.PAGE_LIGHT
+        row = tk.Frame(parent, bg=background)
+        row.pack(fill="x", pady=1)
+
+        current = scene_creature_initiative(creature)
+        participant_id = str(creature.get("id") or "")
+        entry = tk.Entry(
+            row, width=3, justify="center", font=theme.FONT_BODY,
+            bg=theme.PAGE, fg=theme.INK, relief="flat",
+            highlightthickness=1, highlightbackground=theme.GOLD_DARK,
+            highlightcolor=theme.GOLD, insertbackground=theme.INK,
+        )
+        entry.insert(0, str(current))
+        entry.pack(side="left", padx=(4, 8), pady=7)
+
+        def apply_initiative(event=None, widget=entry, value=current):
+            if not widget.winfo_exists():
+                return
+            raw = widget.get().strip()
+            if not raw or not raw.isascii() or not raw.isdigit():
+                widget.delete(0, "end")
+                widget.insert(0, str(value))
+                widget.bell()
+                return
+            number = int(raw)
+            if number < 0 or number > 99:
+                widget.delete(0, "end")
+                widget.insert(0, str(value))
+                widget.bell()
+                return
+            if number == value:
+                return
+            self.manager.set_scene_creature_initiative_by_id(
+                scene_id, participant_id, number)
+            if self.current_scene_id == scene_id:
+                self.open_scene(scene_id)
+
+        entry.bind("<Return>", apply_initiative)
+        entry.bind("<FocusOut>", apply_initiative)
+
+        name = tk.Label(
+            row, text=label, font=theme.FONT_BODY, bg=background,
+            fg=theme.INK_SOFT if dead else theme.INK, anchor="w",
+            cursor="hand2" if not scene_creature_is_player(creature) else "",
+        )
+        name.pack(side="left", fill="x", expand=True)
+        if not scene_creature_is_player(creature):
+            name.bind(
+                "<Button-1>",
+                lambda event, item=creature: self._open_creature(
+                    item.get("link"),
+                    str(item.get("name") or "Существо")),
+            )
+
+        hp = theme.GhostButton(
+            row, text=scene_creature_hp_text(creature) + "  ✎",
+            command=lambda: self._open_hp_dialog(scene_id, index),
+            font=theme.FONT_TINY, padx=10, pady=5,
+        )
+        hp.pack(side="right", padx=(6, 4))
+        theme.GhostButton(
+            row, text="✕", fg=theme.ACCENT,
+            command=lambda: self._delete_scene_creature(scene_id, index),
+            font=theme.FONT_TINY, padx=7, pady=5,
+        ).pack(side="right")
+
+
+    def _toggle_initiative(self, scene_id):
+        self.initiative_open = not self.initiative_open
+        self._initiative_scene_id = scene_id
+        self.open_scene(scene_id)
+
+    def _build_initiative_panel(self, scene):
+        order = scene_initiative_order(scene.get("creatures") or [])
+        panel = tk.Frame(
+            self.body, bg=theme.PAGE_LIGHT,
+            highlightbackground=theme.GOLD_DARK, highlightthickness=1,
+        )
+        panel.pack(fill="x", pady=(0, 4))
+        tk.Label(
+            panel, text="ПОРЯДОК ИНИЦИАТИВЫ", font=theme.FONT_TINY,
+            bg=theme.PAGE_LIGHT, fg=theme.INK_SOFT,
+        ).pack(anchor="w", padx=8, pady=(5, 2))
+        if not order:
+            tk.Label(
+                panel, text="Нет участников с инициативой.",
+                font=theme.FONT_TINY, bg=theme.PAGE_LIGHT,
+                fg=theme.INK_SOFT,
+            ).pack(anchor="w", padx=8, pady=(0, 6))
+        else:
+            holder = tk.Frame(panel, bg=theme.PAGE_LIGHT)
+            holder.pack(fill="x", padx=4)
+            canvas = tk.Canvas(
+                holder, bg=theme.PAGE_LIGHT, highlightthickness=0,
+                bd=0, height=theme.scaled(self.root, 104),
+            )
+            scroll = ttk.Scrollbar(
+                holder, orient="horizontal", command=canvas.xview,
+                style="Book.Horizontal.TScrollbar",
+            )
+            canvas.configure(xscrollcommand=scroll.set)
+            canvas.pack(side="top", fill="x")
+            inner = tk.Frame(canvas, bg=theme.PAGE_LIGHT)
+            window = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+            def update_scrollbar(event=None):
+                try:
+                    content_width = max(1, inner.winfo_reqwidth())
+                    content_height = max(1, inner.winfo_reqheight())
+                    viewport_width = max(1, canvas.winfo_width())
+                except tk.TclError:
+                    return
+                if viewport_width <= 10:
+                    return
+                canvas.configure(
+                    scrollregion=(0, 0, content_width, content_height))
+                if content_width > viewport_width + 1:
+                    if not scroll.winfo_ismapped():
+                        scroll.pack(side="bottom", fill="x")
+                else:
+                    if scroll.winfo_ismapped():
+                        scroll.pack_forget()
+                    canvas.xview_moveto(0.0)
+
+            inner.bind("<Configure>", update_scrollbar)
+            canvas.bind("<Configure>", update_scrollbar)
+
+            size = theme.scaled(self.root, 96)
+            for creature in order:
+                block = tk.Frame(
+                    inner, width=size, height=size, bg=theme.PAGE,
+                    highlightbackground=theme.GOLD_DARK,
+                    highlightthickness=1,
+                )
+                block.pack_propagate(False)
+                block.pack(side="left", padx=3, pady=2)
+                tk.Label(
+                    block, text=str(creature.get("name") or "Участник"),
+                    font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK,
+                    wraplength=size - 10, justify="center",
+                ).pack(fill="both", expand=True, padx=4, pady=(4, 0))
+                tk.Label(
+                    block, text=scene_creature_hp_text(creature),
+                    font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK_SOFT,
+                ).pack(side="bottom", pady=(0, 4))
+            canvas.after_idle(update_scrollbar)
+            self.root.after(120, update_scrollbar)
+            self.root.after(350, update_scrollbar)
+        theme.GhostButton(
+            panel, text="Очистить",
+            command=lambda: self._clear_initiative(scene),
+            font=theme.FONT_TINY, padx=9, pady=3,
+        ).pack(anchor="w", padx=6, pady=(0, 5))
+
+    def _clear_initiative(self, scene):
+        if not self._ask_confirm(
+                "Очистить порядок инициативы",
+                "Вы уверены, что хотите очистить порядок инициативы?"):
+            return
+        scene_id = str(scene.get("id") or "")
+        if self.manager.clear_scene_initiative(scene_id) is not None:
+            if self.current_scene_id == scene_id:
+                self.open_scene(scene_id)
+
+    def _ask_confirm(self, title, text):
+        result = {"value": False}
+        top = tk.Toplevel(self.root)
+        top.title(title)
+        top.configure(bg=theme.COVER)
+        top.transient(self.root)
+        top.resizable(False, False)
+        top.protocol("WM_DELETE_WINDOW", top.destroy)
+        top.bind("<Escape>", lambda event: top.destroy())
+        cover, page = theme.book_page(top)
+        tk.Label(
+            page, text=title, font=theme.FONT_HEADING,
+            bg=theme.PAGE, fg=theme.ACCENT_DARK, anchor="w",
+        ).pack(fill="x", padx=20, pady=(14, 4))
+        theme.hline(page, padx=20, pady=(0, 8))
+        tk.Label(
+            page, text=text, font=theme.FONT_BODY, bg=theme.PAGE,
+            fg=theme.INK, justify="left", wraplength=theme.scaled(top, 380),
+        ).pack(fill="x", padx=20, pady=(0, 12))
+        buttons = tk.Frame(page, bg=theme.PAGE)
+        buttons.pack(fill="x", padx=20, pady=(0, 14))
+        theme.GhostButton(
+            buttons, text="Нет", command=top.destroy,
+            font=theme.FONT_BUTTON, padx=14, pady=7,
+        ).pack(side="right")
+
+        def confirm():
+            result["value"] = True
+            top.destroy()
+
+        theme.BookButton(
+            buttons, text="Да", command=confirm,
+            font=theme.FONT_BUTTON, padx=14, pady=7,
+        ).pack(side="right", padx=(0, 8))
+        top.update_idletasks()
+        width = theme.scaled(top, 440)
+        height = max(theme.scaled(top, 220), top.winfo_reqheight())
+        screen_w = top.winfo_screenwidth()
+        screen_h = top.winfo_screenheight()
+        x = max(0, min(
+            self.root.winfo_rootx()
+            + (self.root.winfo_width() - width) // 2,
+            screen_w - width))
+        y = max(0, min(
+            self.root.winfo_rooty()
+            + (self.root.winfo_height() - height) // 2,
+            screen_h - height))
+        top.geometry("{}x{}+{}+{}".format(width, height, x, y))
+        try:
+            top.grab_set()
+        except Exception:
+            pass
+        top.wait_window()
+        return result["value"]
+
+    def _add_player(self, scene_id):
+        values = self._ask_player()
+        if values is None:
+            return
+        name, max_hp = values
+        if self.manager.add_scene_player(scene_id, name, max_hp) is not None:
+            if self.current_scene_id == scene_id:
+                self.open_scene(scene_id)
+
+    def _ask_player(self):
+        result = {"value": None}
+        top = tk.Toplevel(self.root)
+        top.title("Добавить игрока")
+        top.configure(bg=theme.COVER)
+        top.transient(self.root)
+        top.resizable(False, False)
+        top.protocol("WM_DELETE_WINDOW", top.destroy)
+        top.bind("<Escape>", lambda event: top.destroy())
+        cover, page = theme.book_page(top)
+        tk.Label(
+            page, text="Добавить игрока", font=theme.FONT_HEADING,
+            bg=theme.PAGE, fg=theme.ACCENT_DARK, anchor="w",
+        ).pack(fill="x", padx=20, pady=(14, 4))
+        theme.hline(page, padx=20, pady=(0, 8))
+
+        def field(label, initial):
+            tk.Label(
+                page, text=label, font=theme.FONT_SMALL,
+                bg=theme.PAGE, fg=theme.INK_SOFT,
+            ).pack(anchor="w", padx=20)
+            entry = tk.Entry(
+                page, font=theme.FONT_BODY, bg=theme.PAGE_LIGHT,
+                fg=theme.INK, relief="flat", highlightthickness=1,
+                highlightbackground=theme.GOLD_DARK,
+                highlightcolor=theme.GOLD, insertbackground=theme.INK,
+            )
+            entry.pack(fill="x", padx=20, pady=(5, 8))
+            entry.insert(0, str(initial or ""))
+            return entry
+
+        name_entry = field("Имя игрока", "")
+        hp_entry = field("Максимальное HP", "10")
+        error = tk.Label(
+            page, text="", font=theme.FONT_TINY,
+            bg=theme.PAGE, fg=theme.ACCENT,
+        )
+        error.pack(anchor="w", padx=20)
+        name_entry.focus_set()
+
+        def submit(event=None):
+            name = name_entry.get().strip()
+            raw_hp = hp_entry.get().strip()
+            if not name or not raw_hp or not raw_hp.isascii() \
+                    or not raw_hp.isdigit() or int(raw_hp) <= 0:
+                error.configure(text="Введите имя и положительное целое HP.")
+                top.bell()
+                return
+            result["value"] = (name, int(raw_hp))
+            top.destroy()
+
+        name_entry.bind("<Return>", submit)
+        hp_entry.bind("<Return>", submit)
+        buttons = tk.Frame(page, bg=theme.PAGE)
+        buttons.pack(fill="x", padx=20, pady=(6, 14))
+        theme.GhostButton(
+            buttons, text="Отмена", command=top.destroy,
+            font=theme.FONT_BUTTON, padx=14, pady=7,
+        ).pack(side="right")
+        theme.BookButton(
+            buttons, text="Добавить", command=submit,
+            font=theme.FONT_BUTTON, padx=14, pady=7,
+        ).pack(side="right", padx=(0, 8))
+        top.update_idletasks()
+        width = theme.scaled(top, 440)
+        height = min(
+            max(theme.scaled(top, 300), top.winfo_reqheight()),
+            max(260, top.winfo_screenheight() - 80))
+        screen_w = top.winfo_screenwidth()
+        screen_h = top.winfo_screenheight()
+        x = max(0, min(
+            self.root.winfo_rootx()
+            + (self.root.winfo_width() - width) // 2,
+            screen_w - width))
+        y = max(0, min(
+            self.root.winfo_rooty()
+            + (self.root.winfo_height() - height) // 2,
+            screen_h - height))
+        top.geometry("{}x{}+{}+{}".format(width, height, x, y))
+        try:
+            top.grab_set()
+        except Exception:
+            pass
+        top.wait_window()
+        return result["value"]
 
     def _max_hp_for(self, link):
         key = creature_path(link) or str(link or "").strip()

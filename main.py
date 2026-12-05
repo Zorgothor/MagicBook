@@ -28,6 +28,7 @@ import ui as magic_book_ui  # noqa: E402
 import bestiary_section  # noqa: E402
 import dm_tools_section  # noqa: E402
 import updates  # noqa: E402
+import version  # noqa: E402
 
 SECTIONS_ORDER = (
     ("magic-book", "Книга заклинаний"),
@@ -68,6 +69,10 @@ class AppShell:
             page, text="MagicBook", font=theme.FONT_TITLE,
             bg=theme.PAGE, fg=theme.ACCENT_DARK
         ).pack(pady=(8, 0))
+        tk.Label(
+            page, text="версия {}".format(version.VERSION),
+            font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK_SOFT,
+        ).pack(pady=(0, 2))
 
         tabs = tk.Frame(page, bg=theme.PAGE)
         tabs.pack(pady=(4, 10))
