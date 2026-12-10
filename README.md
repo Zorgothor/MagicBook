@@ -17,7 +17,7 @@ MagicBook — приложение для D&D 5e на Windows и Android. Оно
 
 ### Windows
 
-1. Скачайте `MagicBook.exe`.
+1. Скачайте `MagicBook-Setup.exe` из релиза (в репозитории он лежит как `MagicBook.exe`).
 2. Запустите файл — установка не требуется.
 
 Данные хранятся в `%APPDATA%\MagicBook\characters.json`, рядом лежит резервная копия `characters.backup.json`. Замена EXE новой версией эти файлы не затрагивает.
