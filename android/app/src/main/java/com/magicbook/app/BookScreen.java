@@ -269,14 +269,15 @@ final class BookScreen {
             });
             topBar.addView(back, new LinearLayout.LayoutParams(-2, -2));
             int screenWidth = host.getResources().getDisplayMetrics().widthPixels;
-            int shortMax = Math.max(Ui.dp(host, 160.0f),
-                    screenWidth - Ui.dp(host, 300.0f));
+            int shortMax = Math.max(Ui.dp(host, 70.0f),
+                    screenWidth - Ui.dp(host, 340.0f));
             Paint namePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             namePaint.setTypeface(Ui.displayBold());
             namePaint.setTextSize(TypedValue.applyDimension(
                     TypedValue.COMPLEX_UNIT_SP, 21.0f,
                     host.getResources().getDisplayMetrics()));
-            final boolean longName = namePaint.measureText(name) > shortMax;
+            final boolean longName = name.length() > 9
+                    || namePaint.measureText(name) > shortMax;
 
             LinearLayout titleBox = host.column();
             titleBox.setGravity(1);
