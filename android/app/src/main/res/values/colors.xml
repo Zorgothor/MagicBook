@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent">#7c2f27</color>
+    <color name="accent_dark">#5b201a</color>
+    <color name="cover">#3a2b1e</color>
+    <color name="cover_dark">#241a12</color>
+    <color name="gold">#c9ab72</color>
+    <color name="gold_dark">#9a7b44</color>
+    <color name="ink">#3a2a1a</color>
+    <color name="ink_soft">#7a654d</color>
+    <color name="page">#f4e7cc</color>
+    <color name="page_deep">#e9d8b4</color>
+    <color name="page_light">#fbf3e1</color>
+    <color name="select_fg">#fbf1dd</color>
+</resources>

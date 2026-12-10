@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/cover</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:statusBarColor">@color/cover_dark</item>
+        <item name="android:navigationBarColor">@color/cover_dark</item>
+        <item name="android:fontFamily">serif</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <style name="BookDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/book_dialog_in</item>
+        <item name="android:windowExitAnimation">@anim/book_dialog_out</item>
+    </style>
+</resources>

@@ -49,42 +49,151 @@ class AppShell:
         self._pending_scene = None
         self._build_header()
 
-        self.content = tk.Frame(root, bg=theme.COVER)
+        self.content = tk.Frame(root, bg=theme.COVER_DARK)
         self.content.pack(fill="both", expand=True)
         self.show("magic-book")
 
     # ---------- Верхняя часть ----------
 
     def _build_header(self):
-        strip = tk.Frame(self.root, bg=theme.COVER)
+        strip = tk.Frame(self.root, bg=theme.COVER_DARK)
         strip.pack(fill="x")
-        outer = tk.Frame(strip, bg=theme.GOLD_DARK)
-        outer.pack(fill="x", padx=10, pady=(10, 6))
-        middle = tk.Frame(outer, bg=theme.GOLD)
-        middle.pack(fill="x", padx=1, pady=1)
-        page = tk.Frame(middle, bg=theme.PAGE)
-        page.pack(fill="x", padx=2, pady=2)
+        tk.Frame(strip, bg=theme.GOLD_DARK, height=2).pack(fill="x")
+        band = tk.Frame(strip, bg=theme.COVER)
+        band.pack(fill="x", padx=10)
+        tk.Frame(band, bg=theme.COVER_MID, height=1).pack(fill="x")
+        inner = tk.Frame(band, bg=theme.COVER)
+        inner.pack(fill="x", padx=10, pady=(8, 6))
 
+        title_layer = tk.Frame(inner, bg=theme.COVER)
+        title_layer.pack(fill="x")
+        title_column = tk.Frame(title_layer, bg=theme.COVER)
+        title_column.pack(fill="x")
         tk.Label(
-            page, text="MagicBook", font=theme.FONT_TITLE,
-            bg=theme.PAGE, fg=theme.ACCENT_DARK
-        ).pack(pady=(8, 0))
+            title_column, text="MagicBook", font=theme.FONT_TITLE,
+            bg=theme.COVER, fg=theme.GOLD_LIGHT,
+        ).pack()
         tk.Label(
-            page, text="версия {}".format(version.VERSION),
-            font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK_SOFT,
-        ).pack(pady=(0, 2))
+            title_column, text="ГРИМУАР МАСТЕРА — D&D 5E",
+            font=theme.FONT_EYEBROW, bg=theme.COVER,
+            fg=theme.GOLD_DARK,
+        ).pack(pady=(1, 0))
+        tk.Frame(
+            title_column, bg=theme.GOLD_DARK, height=1,
+            width=theme.scaled(self.root, 210),
+        ).pack(pady=(4, 2))
+        tk.Label(
+            title_column, text="версия {}".format(version.VERSION),
+            font=theme.FONT_TINY, bg=theme.COVER, fg=theme.GOLD_DARK,
+        ).pack(pady=(1, 0))
 
-        tabs = tk.Frame(page, bg=theme.PAGE)
-        tabs.pack(pady=(4, 10))
-        for column, (key, label) in enumerate(SECTIONS_ORDER):
+        settings = theme.IconButton(
+            title_layer, icon="gear", tooltip="Настройки", label="⚙",
+            command=self._open_settings, size=24,
+            bg=theme.COVER_MID, activebackground=theme.COVER_LIGHT,
+            highlightbackground=theme.GOLD_DARK,
+            highlightcolor=theme.GOLD, fg=theme.GOLD_LIGHT,
+            padx=7, pady=6,
+        )
+        settings.place(relx=1.0, x=-6, rely=0.5, anchor="e")
+
+        tabs = tk.Frame(inner, bg=theme.COVER)
+        tabs.pack(pady=(8, 2))
+        for key, label in SECTIONS_ORDER:
             variable = tk.BooleanVar(value=False)
             self.tab_vars[key] = variable
-            chip = theme.ToggleChip(
-                tabs, text=label, variable=variable, font=theme.FONT_BUTTON,
-                padx=18, pady=7,
+            icon = {"magic-book": "book", "bestiary": "paw",
+                    "dm-tools": "map"}.get(key)
+            chip = theme.NavTab(
+                tabs, text=label, variable=variable, icon=icon,
                 command=lambda name=key: self.show(name),
             )
-            chip.grid(row=0, column=column, padx=6)
+            chip.pack(side="left", padx=4)
+        tk.Frame(strip, bg=theme.COVER_MID, height=1).pack(fill="x", padx=10)
+        tk.Frame(strip, bg=theme.GOLD_DARK, height=2).pack(fill="x")
+
+    def _open_settings(self):
+        """Небольшое окно настроек: версия и ручная проверка обновлений."""
+        top = tk.Toplevel(self.root)
+        theme.prepare_window(top)
+        top.protocol("WM_DELETE_WINDOW", lambda: theme.close_window(top))
+        top.title("Настройки")
+        top.configure(bg=theme.COVER_DARK)
+        top.transient(self.root)
+        top.resizable(False, False)
+        top.bind("<Escape>", lambda event: theme.close_window(top))
+        cover, page = theme.book_page(top)
+        head = tk.Frame(page, bg=theme.PAGE)
+        head.pack(fill="x", padx=24, pady=(16, 2))
+        head.grid_columnconfigure(0, weight=1)
+        tk.Label(
+            head, text="Настройки", font=theme.FONT_NAME,
+            bg=theme.PAGE, fg=theme.ACCENT_DARK, anchor="w",
+        ).grid(row=0, column=0, sticky="w")
+        theme.IconButton(
+            head, icon="close", tooltip="Закрыть", label="✕",
+            command=lambda: theme.close_window(top), size=17, bg=theme.PAGE,
+            activebackground=theme.PAGE_DEEP,
+            highlightbackground=theme.PAGE,
+            fg=theme.ACCENT,
+        ).grid(row=0, column=1, sticky="e")
+        theme.eyebrow(
+            page, "Параметры гримуара", bg=theme.PAGE,
+            color=theme.INK_SOFT,
+        ).pack(fill="x", padx=24, pady=(2, 4))
+        theme.hline(page, padx=24, pady=(2, 10))
+
+        info = tk.Frame(
+            page, bg=theme.PAGE_LIGHT,
+            highlightbackground=theme.GOLD_DARK, highlightthickness=1,
+        )
+        info.pack(fill="x", padx=24)
+        info_inner = tk.Frame(info, bg=theme.PAGE_LIGHT)
+        info_inner.pack(fill="x", padx=14, pady=12)
+        tk.Label(
+            info_inner, text="MagicBook", font=theme.FONT_CARD,
+            bg=theme.PAGE_LIGHT, fg=theme.INK, anchor="w",
+        ).pack(fill="x")
+        tk.Label(
+            info_inner, text="Версия {}".format(version.VERSION),
+            font=theme.FONT_SMALL, bg=theme.PAGE_LIGHT,
+            fg=theme.INK_SOFT, anchor="w",
+        ).pack(fill="x", pady=(2, 0))
+        tk.Label(
+            info_inner, text="Книга заклинаний, бестиарий и боевые сцены.",
+            font=theme.FONT_TINY, bg=theme.PAGE_LIGHT,
+            fg=theme.INK_FAINT, anchor="w",
+        ).pack(fill="x", pady=(6, 0))
+
+        theme.ornament(page).pack(fill="x", padx=24, pady=(8, 4))
+        theme.BookButton(
+            page, text="Проверить обновления", icon="refresh",
+            command=lambda: (top.destroy(),
+                             updates.check_for_updates(self.root, force=True)),
+            font=theme.FONT_BUTTON, padx=12, pady=8,
+        ).pack(fill="x", padx=24)
+        theme.GhostButton(
+            page, text="Закрыть", command=lambda: theme.close_window(top),
+            font=theme.FONT_BUTTON, padx=12, pady=8,
+        ).pack(fill="x", padx=24, pady=(8, 16))
+        top.update_idletasks()
+        width = theme.scaled(top, 440)
+        height = max(theme.scaled(top, 340), top.winfo_reqheight())
+        screen_w = top.winfo_screenwidth()
+        screen_h = top.winfo_screenheight()
+        x = max(0, min(
+            self.root.winfo_rootx()
+            + (self.root.winfo_width() - width) // 2,
+            screen_w - width))
+        y = max(0, min(
+            self.root.winfo_rooty()
+            + (self.root.winfo_height() - height) // 2,
+            screen_h - height))
+        top.geometry("{}x{}+{}+{}".format(width, height, x, y))
+        try:
+            top.grab_set()
+        except Exception:
+            pass
 
     def _sync_tabs(self):
         for key, variable in self.tab_vars.items():
@@ -96,7 +205,7 @@ class AppShell:
         frame = self.frames.get(key)
         if frame is not None:
             return frame
-        frame = tk.Frame(self.content, bg=theme.COVER)
+        frame = tk.Frame(self.content, bg=theme.COVER_DARK)
         if key == "magic-book":
             self.magic_book = magic_book_ui.MagicBookApp(frame, configure=False)
             self.magic_book.bestiary_link_handler = self.open_bestiary_link

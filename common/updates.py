@@ -133,27 +133,36 @@ def fetch_latest_release(timeout=10):
 def show_update_dialog(root, current, release, asset):
     """Показывает модальное предложение обновиться."""
     top = tk.Toplevel(root)
+    theme.prepare_window(top)
     top.title("Доступно обновление MagicBook")
-    top.configure(bg=theme.COVER)
+    top.configure(bg=theme.COVER_DARK)
     top.transient(root)
     top.resizable(False, False)
-    top.bind("<Escape>", lambda event: top.destroy())
+    top.bind("<Escape>", lambda event: theme.close_window(top))
     cover, page = theme.book_page(top)
     head = tk.Frame(page, bg=theme.PAGE)
-    head.pack(fill="x", padx=22, pady=(14, 2))
+    head.pack(fill="x", padx=24, pady=(16, 2))
+    head.grid_columnconfigure(0, weight=1)
+    head_text = tk.Frame(head, bg=theme.PAGE)
+    head_text.grid(row=0, column=0, sticky="w")
+    theme.eyebrow(
+        head_text, "Обновление", bg=theme.PAGE, color=theme.INK_SOFT,
+    ).pack(anchor="w")
     tk.Label(
-        head, text="Доступно обновление MagicBook",
+        head_text, text="Доступно обновление MagicBook",
         font=theme.FONT_HEADING, bg=theme.PAGE,
         fg=theme.ACCENT_DARK, anchor="w",
-    ).pack(side="left")
-    theme.GhostButton(
-        head, text="✕", command=top.destroy, fg=theme.ACCENT,
-        padx=10, pady=2,
-    ).pack(side="right")
-    theme.hline(page, padx=22, pady=(4, 8))
+    ).pack(anchor="w")
+    theme.IconButton(
+        head, icon="close", tooltip="Закрыть", label="✕",
+        command=lambda: theme.close_window(top), size=16, bg=theme.PAGE,
+        activebackground=theme.PAGE_DEEP, highlightbackground=theme.PAGE,
+        fg=theme.ACCENT,
+    ).grid(row=0, column=1, sticky="e")
+    theme.hline(page, padx=24, pady=(6, 8))
 
     info = tk.Frame(page, bg=theme.PAGE)
-    info.pack(fill="x", padx=22)
+    info.pack(fill="x", padx=24)
     tk.Label(
         info, text="Установленная версия: {}".format(current),
         font=theme.FONT_SMALL, bg=theme.PAGE, fg=theme.INK_SOFT,
@@ -173,12 +182,11 @@ def show_update_dialog(root, current, release, asset):
 
     notes = str(release.body or "").strip()
     if notes:
-        tk.Label(
-            page, text="Что нового", font=theme.FONT_SMALL,
-            bg=theme.PAGE, fg=theme.INK_SOFT,
-        ).pack(anchor="w", padx=22, pady=(12, 2))
+        theme.eyebrow(
+            page, "Что нового", bg=theme.PAGE, color=theme.INK_SOFT,
+        ).pack(anchor="w", padx=24, pady=(12, 2))
         box = tk.Frame(page, bg=theme.GOLD_DARK, padx=1, pady=1)
-        box.pack(fill="both", expand=True, padx=22)
+        box.pack(fill="both", expand=True, padx=24)
         text = tk.Text(
             box, height=9, wrap="word", font=theme.FONT_BODY,
             bg=theme.PAGE_LIGHT, fg=theme.INK, bd=0,
@@ -195,14 +203,14 @@ def show_update_dialog(root, current, release, asset):
         tk.Label(
             page,
             text="В этом релизе пока нет установочного файла для Windows.",
-            font=theme.FONT_SMALL, bg=theme.PAGE, fg=theme.ACCENT,
+            font=theme.FONT_SMALL, bg=theme.PAGE, fg=theme.DANGER,
             wraplength=540, justify="left",
-        ).pack(anchor="w", padx=22, pady=(10, 0))
+        ).pack(anchor="w", padx=24, pady=(10, 0))
 
     buttons = tk.Frame(page, bg=theme.PAGE)
-    buttons.pack(fill="x", padx=22, pady=(12, 16))
+    buttons.pack(fill="x", padx=24, pady=(12, 18))
     theme.GhostButton(
-        buttons, text="Позже", command=top.destroy,
+        buttons, text="Позже", command=lambda: theme.close_window(top),
         font=theme.FONT_BUTTON, padx=14, pady=7,
     ).pack(side="right")
     if asset is not None:
@@ -212,10 +220,11 @@ def show_update_dialog(root, current, release, asset):
                     raise RuntimeError("cannot open browser")
             except Exception:
                 pass
-            top.destroy()
+            theme.close_window(top)
 
         theme.BookButton(
-            buttons, text="Перейти к обновлению", command=open_release,
+            buttons, text="Перейти к обновлению", icon="forward",
+            command=open_release,
             font=theme.FONT_BUTTON, padx=14, pady=7,
         ).pack(side="right", padx=(0, 8))
 
@@ -239,10 +248,10 @@ def show_update_dialog(root, current, release, asset):
         pass
 
 
-def check_for_updates(root, current_version=None):
+def check_for_updates(root, current_version=None, force=False):
     """Один раз за запуск проверяет GitHub в фоновом режиме."""
     global _started
-    if _started:
+    if _started and not force:
         return
     _started = True
     current = current_version or version.VERSION

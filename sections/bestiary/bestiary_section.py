@@ -19,285 +19,7 @@ ERROR_TEXT = bestiary_api.CONNECTION_ERROR_TEXT
 ALL_TEXT = "Все"
 
 
-class MultiFilter:
-    """Раскрывающийся список с чекбоксами.
-
-    Список остаётся открытым после выбора значения, чтобы можно было
-    отметить несколько пунктов. Закрывается кликом вне списка, Escape
-    или кнопкой «Готово».
-    """
-
-    ROW_HEIGHT = 26
-    MAX_LIST_HEIGHT = 338
-
-    def __init__(self, parent, label, on_change):
-        self.on_change = on_change
-        self.selected = set()
-        self.values = []
-        self._display = {}
-        self.popup = None
-        self._canvas = None
-        self._hover_index = -1
-        group = tk.Frame(parent, bg=theme.PAGE)
-        group.pack(side="left", padx=(0, 14))
-        tk.Label(
-            group, text=label, font=theme.FONT_TINY,
-            bg=theme.PAGE, fg=theme.INK_SOFT,
-        ).pack(anchor="w")
-        self.button = tk.Button(
-            group, text=ALL_TEXT + "  ▾", font=theme.FONT_SMALL,
-            bg=theme.PAGE_LIGHT, fg=theme.INK,
-            activebackground=theme.PAGE_DEEP, activeforeground=theme.INK,
-            relief="flat", bd=0, highlightthickness=1,
-            highlightbackground=theme.GOLD_DARK, highlightcolor=theme.GOLD_DARK,
-            padx=8, pady=5, width=18, anchor="w", cursor="hand2",
-            command=self._on_button_click,
-        )
-        self.button.pack()
-        self.button.bind("<Enter>", lambda event: self.button.configure(bg=theme.PAGE_DEEP))
-        self.button.bind("<Leave>", lambda event: self.button.configure(bg=theme.PAGE_LIGHT))
-        self.row_height = theme.scaled(self.button, type(self).ROW_HEIGHT)
-        self.max_list_height = theme.scaled(
-            self.button, type(self).MAX_LIST_HEIGHT)
-
-    def set_options(self, options):
-        self.close()
-        valid = {value for value, _ in options}
-        self.selected.intersection_update(valid)
-        self.values = list(options)
-        self._display = dict(options)
-        self._refresh_text()
-
-    def set_selected(self, values):
-        """Программно устанавливает выбранные значения (для ссылок)."""
-        self.close()
-        valid = {value for value, _ in self.values}
-        self.selected = {value for value in values if value in valid}
-        self._refresh_text()
-
-    def _on_button_click(self):
-        if self.popup is not None:
-            self.close()
-            return
-        # Открываем после отпускания кнопки мыши, чтобы случайный
-        # клик по строке под курсором не выбрал её сразу.
-        self.button.after(10, self._open_popup)
-
-    def _refresh_text(self):
-        count = len(self.selected)
-        if count == 0:
-            text = ALL_TEXT
-        elif count == 1:
-            value = next(iter(self.selected))
-            text = self._display.get(value, str(value))
-            if len(text) > 16:
-                text = text[:15] + "…"
-        else:
-            text = "Выбрано: {}".format(count)
-        try:
-            self.button.configure(text=text + "  ▾")
-        except Exception:
-            pass
-
-    # ---------- Окно фильтра ----------
-
-    def _open_popup(self):
-        if self.popup is not None or not self.values:
-            return
-        self.button.update_idletasks()
-        popup = tk.Toplevel(self.button)
-        self.popup = popup
-        popup.withdraw()
-        popup.overrideredirect(True)
-        popup.configure(bg=theme.GOLD_DARK)
-        popup.transient(self.button.winfo_toplevel())
-
-        body = tk.Frame(popup, bg=theme.PAGE_LIGHT)
-        body.pack(fill="both", expand=True, padx=1, pady=1)
-
-        footer = tk.Frame(body, bg=theme.PAGE)
-        footer.pack(side="bottom", fill="x", padx=8, pady=(2, 6))
-        theme.GhostButton(
-            footer, text="Снять выбор", command=self.clear,
-            font=theme.FONT_TINY, padx=8, pady=3,
-        ).pack(side="left")
-        theme.GhostButton(
-            footer, text="Готово", command=self.close,
-            font=theme.FONT_TINY, padx=8, pady=3,
-        ).pack(side="right")
-
-        list_height = min(len(self.values) * self.row_height,
-                          self.max_list_height)
-        list_area = tk.Frame(body, bg=theme.PAGE_LIGHT, height=list_height)
-        list_area.pack(fill="x")
-        list_area.pack_propagate(False)
-        canvas = tk.Canvas(
-            list_area, bg=theme.PAGE_LIGHT, highlightthickness=0, bd=0,
-            height=list_height,
-        )
-        self._canvas = canvas
-        if len(self.values) * self.row_height > self.max_list_height:
-            scrollbar = ttk.Scrollbar(
-                list_area, orient="vertical", command=canvas.yview,
-                style="Book.Vertical.TScrollbar",
-            )
-            scrollbar.pack(side="right", fill="y")
-            canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        canvas.configure(scrollregion=(0, 0, 1000, len(self.values) * self.row_height))
-        canvas.bind("<Configure>", self._on_canvas_configure)
-        canvas.bind("<Button-1>", self._on_canvas_click)
-        canvas.bind("<Motion>", self._on_canvas_motion)
-        canvas.bind("<Leave>", self._on_canvas_leave)
-        canvas.bind("<MouseWheel>", self._on_wheel)
-        footer.lift()
-
-        width = max(self.button.winfo_width(), theme.scaled(self.button, 266))
-        height = list_height + theme.scaled(self.button, 36)
-        x = self.button.winfo_rootx()
-        y = self.button.winfo_rooty() + self.button.winfo_height() + 2
-        screen_width = popup.winfo_screenwidth()
-        screen_height = popup.winfo_screenheight()
-        if x + width > screen_width - 8:
-            x = max(8, screen_width - width - 8)
-        if y + height > screen_height - 8:
-            above = self.button.winfo_rooty() - height - 2
-            y = above if above >= 8 else max(8, screen_height - height - 8)
-        popup.geometry("{}x{}+{}+{}".format(width, height, x, y))
-        popup.deiconify()
-        popup.update_idletasks()
-        popup.lift()
-        try:
-            popup.grab_set()
-        except Exception:
-            pass
-        popup.focus_force()
-        popup.bind("<Escape>", lambda event: self.close())
-        popup.bind("<Button-1>", self._on_popup_click, add="+")
-        self._hover_index = -1
-        self._draw_rows()
-
-    def _on_canvas_configure(self, event):
-        if self._canvas is None:
-            return
-        self._canvas.configure(
-            scrollregion=(0, 0, event.width,
-                          len(self.values) * self.row_height),
-        )
-        self._draw_rows()
-
-    def _draw_rows(self):
-        canvas = self._canvas
-        if canvas is None:
-            return
-        canvas.delete("all")
-        width = max(canvas.winfo_width(), 1)
-        for index, (value, label) in enumerate(self.values):
-            top = index * self.row_height
-            selected = value in self.selected
-            if selected:
-                canvas.create_rectangle(
-                    0, top, width, top + self.row_height,
-                    fill=theme.PAGE_DEEP, outline="",
-                )
-            elif index == self._hover_index:
-                canvas.create_rectangle(
-                    0, top, width, top + self.row_height,
-                    fill=theme.PAGE_ALT, outline="",
-                )
-            canvas.create_rectangle(
-                10, top + 4, 28, top + 22,
-                outline=theme.INK_SOFT,
-                fill=theme.PAGE_DEEP if selected else theme.PAGE_LIGHT,
-            )
-            if selected:
-                # Тёмная галочка хорошо видна на светлом фоне.
-                canvas.create_line(
-                    13, top + 13, 17, top + 18, 25, top + 7,
-                    fill=theme.ACCENT_DARK, width=2,
-                    capstyle="round", joinstyle="round",
-                )
-            canvas.create_text(
-                36, top + self.row_height // 2,
-                text=label, anchor="w", font=theme.FONT_SMALL,
-                fill=theme.INK,
-            )
-
-    def _index_at(self, event):
-        if self._canvas is None:
-            return -1
-        content_y = self._canvas.canvasy(event.y)
-        index = int(content_y // self.row_height)
-        if 0 <= index < len(self.values):
-            return index
-        return -1
-
-    def _on_canvas_click(self, event):
-        index = self._index_at(event)
-        if index >= 0:
-            self._toggle(self.values[index][0])
-
-    def _on_canvas_motion(self, event):
-        index = self._index_at(event)
-        if index != self._hover_index:
-            self._hover_index = index
-            self._draw_rows()
-
-    def _on_canvas_leave(self, event=None):
-        if self._hover_index != -1:
-            self._hover_index = -1
-            self._draw_rows()
-
-    def _on_wheel(self, event):
-        if self._canvas is None:
-            return
-        direction = -1 if event.delta > 0 else 1
-        self._canvas.yview_scroll(direction, "units")
-        self._hover_index = -1
-
-    def _toggle(self, value):
-        if value in self.selected:
-            self.selected.remove(value)
-        else:
-            self.selected.add(value)
-        self._refresh_text()
-        self._draw_rows()
-        self.on_change()
-
-    def clear(self, notify=True):
-        self.selected.clear()
-        self._refresh_text()
-        self._draw_rows()
-        if notify:
-            self.on_change()
-
-    def _on_popup_click(self, event):
-        if self.popup is None:
-            return
-        x = event.x_root
-        y = event.y_root
-        left = self.popup.winfo_rootx()
-        top = self.popup.winfo_rooty()
-        if not (left <= x < left + self.popup.winfo_width()
-                and top <= y < top + self.popup.winfo_height()):
-            self.close()
-
-    def close(self):
-        popup = self.popup
-        self.popup = None
-        self._canvas = None
-        self._hover_index = -1
-        if popup is None:
-            return
-        try:
-            popup.grab_release()
-        except Exception:
-            pass
-        try:
-            popup.destroy()
-        except Exception:
-            pass
-
+from filters import MultiFilter
 
 class BestiarySection:
     def __init__(self, parent):
@@ -317,6 +39,7 @@ class BestiarySection:
         self.scene_adder = None
         self._pick_callback = None
         self.filters = {}
+        self.filters_collapsed = False
         self._allowed_links = None
         self._allowed_names = frozenset()
         self._pending_link = None
@@ -330,63 +53,110 @@ class BestiarySection:
         self.cover = cover
 
         head = tk.Frame(page, bg=theme.PAGE)
-        head.pack(fill="x", padx=22, pady=(8, 0))
+        head.pack(fill="x", padx=28, pady=(16, 0))
+        head.grid_columnconfigure(0, weight=1)
+        head_text = tk.Frame(head, bg=theme.PAGE)
+        head_text.grid(row=0, column=0, sticky="w")
+        theme.eyebrow(
+            head_text, "Бестиарий — D&D 5E", bg=theme.PAGE,
+            color=theme.INK_SOFT,
+        ).pack(anchor="w")
         tk.Label(
-            head, text=TITLE, font=theme.FONT_TITLE,
-            bg=theme.PAGE, fg=theme.ACCENT_DARK,
-        ).pack(side="left")
-        tk.Label(
+            head_text, text=TITLE, font=theme.FONT_NAME,
+            bg=theme.PAGE, fg=theme.ACCENT_DARK, anchor="w",
+        ).pack(anchor="w")
+        count = tk.Label(
             head, textvariable=self.count_var, font=theme.FONT_TINY,
-            bg=theme.PAGE, fg=theme.INK_SOFT,
-        ).pack(side="right", pady=(8, 0))
-        theme.hline(page, padx=22, pady=(4, 2))
-
-        search_row = tk.Frame(page, bg=theme.PAGE)
-        search_row.pack(fill="x", padx=22, pady=(2, 2))
-        tk.Label(
-            search_row, text="Поиск:", font=theme.FONT_TINY,
-            bg=theme.PAGE, fg=theme.INK_SOFT,
-        ).pack(side="left", padx=(0, 6))
-        search = tk.Entry(
-            search_row, textvariable=self.search_var, font=theme.FONT_SMALL,
-            bg=theme.PAGE_LIGHT, fg=theme.INK, relief="flat",
-            highlightthickness=1, highlightbackground=theme.GOLD_DARK,
-            highlightcolor=theme.GOLD, insertbackground=theme.INK,
+            bg=theme.PAGE_DEEP, fg=theme.ACCENT_DARK,
+            padx=10, pady=4,
         )
-        search.pack(side="left", fill="x", expand=True)
-        self.search_var.trace_add("write", self._on_search)
+        count.grid(row=0, column=1, sticky="e", pady=(8, 0))
+        theme.hline(page, padx=28, pady=(8, 6))
 
-        filters = tk.Frame(page, bg=theme.PAGE)
-        filters.pack(fill="x", padx=22, pady=(2, 4))
+        search_card = tk.Frame(
+            page, bg=theme.PAGE_ALT,
+            highlightbackground=theme.GOLD_DARK, highlightthickness=1,
+        )
+        search_card.pack(fill="x", padx=28)
+        search_box = tk.Frame(search_card, bg=theme.PAGE_ALT)
+        search_box.pack(fill="x", padx=12, pady=(8, 7))
+        theme.eyebrow(
+            search_box, "Поиск по названию", bg=theme.PAGE_ALT,
+            color=theme.INK_SOFT,
+        ).pack(anchor="w", pady=(0, 3))
+
+        search_row = tk.Frame(search_box, bg=theme.PAGE_ALT)
+        search_row.pack(fill="x")
+        field = tk.Frame(
+            search_row, bg=theme.PAGE_LIGHT,
+            highlightbackground=theme.GOLD_DARK, highlightthickness=1,
+        )
+        field.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            field, image=theme.icon_photo(field, "search", 16, "soft"),
+            bg=theme.PAGE_LIGHT,
+        ).pack(side="left", padx=(8, 4))
+        search = tk.Entry(
+            field, textvariable=self.search_var, font=theme.FONT_SMALL,
+            bg=theme.PAGE_LIGHT, fg=theme.INK, relief="flat",
+            highlightthickness=0, insertbackground=theme.INK,
+        )
+        search.pack(side="left", fill="x", expand=True,
+                    ipady=5, padx=(0, 8))
+        self.search_var.trace_add("write", self._on_search)
+        theme.GhostButton(
+            search_row, text="Обновить", icon="refresh",
+            command=lambda: self._load(True),
+            font=theme.FONT_TINY, padx=9, pady=5,
+        ).pack(side="right", padx=(8, 0))
+        theme.GhostButton(
+            search_row, text="Сбросить", icon="close",
+            command=self._reset_filters,
+            font=theme.FONT_TINY, padx=9, pady=5,
+        ).pack(side="right", padx=(8, 0))
+        filters_toggle = theme.GhostButton(
+            search_row, text="Свернуть", icon="down",
+            command=lambda: toggle_filters(),
+            font=theme.FONT_TINY, padx=9, pady=5,
+        )
+        filters_toggle.pack(side="right", padx=(8, 0))
+
+        filters = tk.Frame(search_box, bg=theme.PAGE_ALT)
+        filters.pack(fill="x", pady=(7, 0))
         self.filters = {
             "letter": MultiFilter(filters, "Буква", self._apply_filters),
             "cr": MultiFilter(filters, "CR", self._apply_filters),
             "type": MultiFilter(filters, "Вид", self._apply_filters),
             "size": MultiFilter(filters, "Размер", self._apply_filters),
         }
-        theme.GhostButton(
-            filters, text="✕ Сбросить", command=self._reset_filters,
-            font=theme.FONT_TINY, padx=10, pady=5,
-        ).pack(side="right", padx=(8, 0))
-        theme.GhostButton(
-            filters, text="⟳ Обновить", command=lambda: self._load(True),
-            font=theme.FONT_TINY, padx=10, pady=5,
-        ).pack(side="right")
+
+        def toggle_filters():
+            self.filters_collapsed = not self.filters_collapsed
+            if self.filters_collapsed:
+                filters.pack_forget()
+            else:
+                filters.pack(fill="x", pady=(7, 0))
+            filters_toggle.configure(text="Показать"
+                    if self.filters_collapsed else "Свернуть")
+
+        if self.filters_collapsed:
+            filters.pack_forget()
+            filters_toggle.configure(text="Показать")
 
         self.notice_label = tk.Label(
             page, textvariable=self.notice_var, font=theme.FONT_TINY,
             bg=theme.PAGE, fg=theme.INK_SOFT, anchor="w", justify="left",
             wraplength=980,
         )
-        self.notice_label.pack(fill="x", padx=24, pady=(0, 2))
+        self.notice_label.pack(fill="x", padx=30, pady=(2, 0))
         self.pick_label = tk.Label(
             page, textvariable=self.pick_var, font=theme.FONT_SMALL,
-            bg=theme.PAGE_DEEP, fg=theme.ACCENT_DARK, anchor="w",
-            padx=8, pady=4,
+            bg=theme.ACCENT, fg=theme.SELECT_FG, anchor="w",
+            padx=10, pady=5,
         )
 
         list_frame = tk.Frame(page, bg=theme.PAGE)
-        list_frame.pack(fill="both", expand=True, padx=22, pady=(2, 0))
+        list_frame.pack(fill="both", expand=True, padx=28, pady=(6, 0))
         list_frame.rowconfigure(0, weight=1)
         list_frame.columnconfigure(0, weight=1)
 
@@ -396,21 +166,26 @@ class BestiarySection:
             background=theme.PAGE_LIGHT,
             fieldbackground=theme.PAGE_LIGHT,
             foreground=theme.INK,
-            rowheight=28,
+            rowheight=theme.scaled(self.root, 32),
             font=theme.FONT_BODY,
             bordercolor=theme.GOLD_DARK,
         )
         style.configure(
             "Bestiary.Treeview.Heading",
-            background=theme.PAGE_DEEP,
-            foreground=theme.ACCENT_DARK,
-            font=theme.FONT_SMALL,
+            background=theme.ACCENT_DARK,
+            foreground=theme.SELECT_FG,
+            font=theme.FONT_TINY,
             relief="flat",
+            padding=(8, 7),
         )
         style.map(
             "Bestiary.Treeview",
             background=[("selected", theme.ACCENT)],
             foreground=[("selected", theme.SELECT_FG)],
+        )
+        style.map(
+            "Bestiary.Treeview.Heading",
+            background=[("active", theme.ACCENT)],
         )
 
         self.tree = ttk.Treeview(
@@ -420,7 +195,7 @@ class BestiarySection:
         self.tree.heading("name", text="СУЩЕСТВО", anchor="w")
         self.tree.heading("cr", text="CR", anchor="center")
         self.tree.heading("size", text="РАЗМЕР", anchor="w")
-        self.tree.heading("add", text="＋", anchor="center")
+        self.tree.heading("add", text="+", anchor="center")
         self.tree.column("name", width=500, minwidth=240, anchor="w", stretch=True)
         self.tree.column("cr", width=theme.scaled(self.root, 80),
                          minwidth=theme.scaled(self.root, 60),
@@ -444,19 +219,22 @@ class BestiarySection:
         self.tree.bind("<Return>", self._open_selected)
 
         self.message = tk.Label(
-            list_frame, text="", font=theme.FONT_BODY,
+            list_frame, text="", font=theme.FONT_SUBTITLE,
             bg=theme.PAGE, fg=theme.INK_SOFT, justify="center",
+        )
+        self.message_icon = tk.Label(
+            list_frame, bg=theme.PAGE,
         )
 
         self.status_label = tk.Label(
             page, textvariable=self.status_var, font=theme.FONT_TINY,
             bg=theme.PAGE, fg=theme.INK_SOFT,
         )
-        self.status_label.pack(side="bottom", anchor="w", padx=24, pady=(4, 10))
+        self.status_label.pack(side="bottom", anchor="w", padx=28, pady=(4, 12))
         tk.Label(
-            page, text="＋ — в боевую сцену · щёлкните, чтобы открыть",
+            page, text="+ — в боевую сцену · щёлкните, чтобы открыть",
             font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK_SOFT,
-        ).pack(side="bottom", anchor="e", padx=24, pady=(4, 10))
+        ).pack(side="bottom", anchor="e", padx=28, pady=(4, 12))
         self.status_var.trace_add("write", self._sync_status_color)
 
     def _sync_status_color(self, *args):
@@ -664,18 +442,30 @@ class BestiarySection:
             self._row_map[row_id] = creature
             self.tree.insert(
                 "", "end", iid=row_id,
-                values=(creature.name, creature.cr, creature.size_text, "＋"),
+                values=(creature.name, creature.cr, creature.size_text, "+"),
                 tags=("even" if index % 2 == 0 else "odd",),
             )
         self.tree.yview_moveto(0.0)
 
     def _set_message(self, text):
         self.message.configure(text=text)
-        self.message.place(relx=0.5, rely=0.45, anchor="center")
+        lowered = str(text or "").lower()
+        error = any(word in lowered for word in (
+            "не удалось", "ничего не найдено", "ошиб"))
+        name = "cloud_off" if error else "paw"
+        photo = theme.icon_photo(
+            self.message, name, 34,
+            "danger" if error else "gold_dark")
+        if photo is not None:
+            self.message_icon.configure(image=photo)
+            self.message_icon.place(relx=0.5, rely=0.38, anchor="center")
+        self.message.place(relx=0.5, rely=0.50, anchor="center")
         self.message.lift()
+        self.message_icon.lift()
 
     def _hide_message(self):
         self.message.place_forget()
+        self.message_icon.place_forget()
 
     # ---------- Просмотр существа ----------
 

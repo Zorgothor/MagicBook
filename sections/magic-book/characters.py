@@ -496,6 +496,12 @@ class CharacterManager:
         used = set()
         for blocks in self.descriptions.values():
             used.update(creature_links(blocks).keys())
+        for scene in self.scenes:
+            for item in scene.get("creatures") or []:
+                link = creature_path(item.get("link")) or str(
+                    item.get("link") or "").strip()
+                if link:
+                    used.add(link)
         return used
 
     def prune_creatures(self):

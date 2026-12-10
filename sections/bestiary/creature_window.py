@@ -43,33 +43,46 @@ class CreatureWindow(tk.Toplevel):
 
         cover, page = theme.book_page(self)
         head = tk.Frame(page, bg=theme.PAGE)
-        head.pack(fill="x", padx=22, pady=(14, 2))
+        head.pack(fill="x", padx=28, pady=(16, 2))
+        head.grid_columnconfigure(0, weight=1)
+        head_text = tk.Frame(head, bg=theme.PAGE)
+        head_text.grid(row=0, column=0, sticky="w")
+        theme.eyebrow(
+            head_text, "Статблок существа", bg=theme.PAGE,
+            color=theme.INK_SOFT,
+        ).pack(anchor="w")
         self.title_var = tk.StringVar(value=self.current_name)
         tk.Label(
-            head, textvariable=self.title_var, font=theme.FONT_HEADING,
-            bg=theme.PAGE, fg=theme.ACCENT_DARK,
-        ).pack(side="left")
-        theme.GhostButton(
-            head, text="✕", command=self.close,
-            fg=theme.ACCENT, padx=10, pady=2,
+            head_text, textvariable=self.title_var, font=theme.FONT_NAME,
+            bg=theme.PAGE, fg=theme.ACCENT_DARK, anchor="w",
+        ).pack(anchor="w")
+        actions = tk.Frame(head, bg=theme.PAGE)
+        actions.grid(row=0, column=1, sticky="e")
+        theme.IconButton(
+            actions, icon="close", tooltip="Закрыть", label="✕",
+            command=self.close, size=17, bg=theme.PAGE,
+            activebackground=theme.PAGE_DEEP, highlightbackground=theme.PAGE,
+            fg=theme.ACCENT,
         ).pack(side="right")
         if callable(self.on_add_to_scene):
             theme.GhostButton(
-                head, text="Добавить в боевую сцену", command=self._add_to_scene,
-                font=theme.FONT_TINY, padx=10, pady=3,
+                actions, text="В боевую сцену", icon="swords",
+                command=self._add_to_scene,
+                font=theme.FONT_TINY, padx=8, pady=4,
             ).pack(side="right", padx=(0, 6))
         if callable(self.on_open_bestiary):
             theme.GhostButton(
-                head, text="Открыть в бестиарии", command=self._open_in_bestiary,
-                font=theme.FONT_TINY, padx=10, pady=3,
+                actions, text="В бестиарии", icon="paw",
+                command=self._open_in_bestiary,
+                font=theme.FONT_TINY, padx=8, pady=4,
             ).pack(side="right", padx=(0, 6))
-        theme.hline(page, padx=22, pady=(4, 6))
+        theme.hline(page, padx=28, pady=(8, 6))
 
         self.view = DescriptionView(page)
         self.view.set_creature_handler(self._open_nested)
         self.view.set_bestiary_handler(self._open_bestiary_link)
         self.view.set_spell_handler(self._open_spell)
-        self.view.pack(fill="both", expand=True, padx=22, pady=(0, 16))
+        self.view.pack(fill="both", expand=True, padx=28, pady=(0, 16))
         if blocks:
             self.view.set_blocks("", blocks)
         else:
@@ -151,28 +164,38 @@ class CreatureWindow(tk.Toplevel):
         if not key:
             return
         top = tk.Toplevel(self)
+        theme.prepare_window(top)
         top.title(str(name or "Заклинание"))
         top.geometry(theme.fit_geometry(top, 820, 700))
-        top.configure(bg=theme.COVER)
+        top.configure(bg=theme.COVER_DARK)
         top.transient(self)
-        top.bind("<Escape>", lambda event: top.destroy())
+        top.bind("<Escape>", lambda event: theme.close_window(top))
         cover, page = theme.book_page(top)
         head = tk.Frame(page, bg=theme.PAGE)
-        head.pack(fill="x", padx=22, pady=(14, 2))
+        head.pack(fill="x", padx=28, pady=(16, 2))
+        head.grid_columnconfigure(0, weight=1)
+        head_text = tk.Frame(head, bg=theme.PAGE)
+        head_text.grid(row=0, column=0, sticky="w")
+        theme.eyebrow(
+            head_text, "Заклинание", bg=theme.PAGE,
+            color=theme.INK_SOFT,
+        ).pack(anchor="w")
         tk.Label(
-            head, text=str(name or "Заклинание"),
-            font=theme.FONT_HEADING, bg=theme.PAGE,
+            head_text, text=str(name or "Заклинание"),
+            font=theme.FONT_NAME, bg=theme.PAGE,
             fg=theme.ACCENT_DARK, anchor="w",
-        ).pack(side="left")
-        theme.GhostButton(
-            head, text="✕", command=top.destroy,
-            fg=theme.ACCENT, padx=10, pady=2,
-        ).pack(side="right")
-        theme.hline(page, padx=22, pady=(4, 6))
+        ).pack(anchor="w")
+        theme.IconButton(
+            head, icon="close", tooltip="Закрыть", label="✕",
+            command=lambda: theme.close_window(top), size=17, bg=theme.PAGE,
+            activebackground=theme.PAGE_DEEP, highlightbackground=theme.PAGE,
+            fg=theme.ACCENT,
+        ).grid(row=0, column=1, sticky="e")
+        theme.hline(page, padx=28, pady=(8, 6))
         view = DescriptionView(page)
         view.set_spell_handler(self._open_spell)
         view.set_creature_handler(self._open_nested)
-        view.pack(fill="both", expand=True, padx=22, pady=(0, 16))
+        view.pack(fill="both", expand=True, padx=28, pady=(0, 16))
         view.set_message("Загрузка описания…")
         try:
             top.grab_set()

@@ -19,6 +19,7 @@
 и абзацы.
 """
 
+import random
 import re
 from html import unescape
 from html.parser import HTMLParser
@@ -31,6 +32,103 @@ BLOCK_PARAGRAPH = "p"
 BLOCK_HEADING = "h"
 BLOCK_LIST = "list"
 BLOCK_TABLE = "table"
+
+DICE_PATTERN = re.compile(
+    r"(?<![\w])(\d{0,3})\s*[кk]\s*(\d{1,4})"
+    r"(?:\s*([+\-−])\s*(\d{1,5}))?"
+    r"(?:\s*[×x]\s*(\d{1,4}))?(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def parse_dice(text):
+    """Возвращает параметры броска для токена вида 2к6+3 или None."""
+    value = str(text or "")
+    match = DICE_PATTERN.fullmatch(value)
+    if not match:
+        return None
+    try:
+        count = int(match.group(1) or 1)
+        sides = int(match.group(2))
+        bonus = int(match.group(4) or 0)
+        multiplier = int(match.group(5) or 1)
+    except (TypeError, ValueError):
+        return None
+    if match.group(3) == "-" or match.group(3) == "−":
+        bonus = -bonus
+    if count <= 0 or sides <= 0 or count > 1000 or sides > 1000:
+        return None
+    if multiplier <= 0 or multiplier > 100:
+        return None
+    return {
+        "count": count,
+        "sides": sides,
+        "bonus": bonus,
+        "multiplier": multiplier,
+    }
+
+
+def roll_dice_details(dice, rng=None):
+    """Бросает кости и возвращает сумму и признак критического d20.
+
+    Критическим считается бросок, в котором хотя бы одна кость d20
+    выпала на 20. Модификаторы и множитель на признак крита не влияют:
+    важен именно натуральный результат кости.
+    """
+    info = dice if isinstance(dice, dict) else {}
+    count = int(info.get("count") or 1)
+    sides = int(info.get("sides") or 1)
+    bonus = int(info.get("bonus") or 0)
+    multiplier = int(info.get("multiplier") or 1)
+    generator = rng or random.SystemRandom()
+    rolls = [generator.randint(1, sides) for _ in range(count)]
+    critical = sides == 20 and 20 in rolls
+    return {
+        "total": sum(rolls) * multiplier + bonus,
+        "critical": critical,
+    }
+
+
+def roll_dice(dice, rng=None):
+    """Честно бросает кости и возвращает итоговую сумму."""
+    return roll_dice_details(dice, rng)["total"]
+
+
+def split_dice_runs(runs):
+    """Разбивает текстовые фрагменты на обычный текст и интерактивные кости."""
+    result = []
+    for run in runs or []:
+        if not isinstance(run, dict):
+            continue
+        text = str(run.get("text") or "")
+        if (not text or run.get("br") or run.get("creature")
+                or run.get("spell") or run.get("bestiary")):
+            result.append(dict(run))
+            continue
+        position = 0
+        found = False
+        for match in DICE_PATTERN.finditer(text):
+            info = parse_dice(match.group(0))
+            if info is None:
+                continue
+            found = True
+            if match.start() > position:
+                plain = dict(run)
+                plain["text"] = text[position:match.start()]
+                result.append(plain)
+            dice_run = dict(run)
+            dice_run["text"] = match.group(0)
+            dice_run["dice"] = info
+            result.append(dice_run)
+            position = match.end()
+        if not found:
+            result.append(dict(run))
+        elif position < len(text):
+            tail = dict(run)
+            tail["text"] = text[position:]
+            result.append(tail)
+    return result
+
 
 _CREATURE_PATH = re.compile(r"^/(?:homebrew/)?bestiary/\d[^/?#]*/?$", re.IGNORECASE)
 _SPELL_PATH = re.compile(r"^/(?:homebrew/)?spells/\d[^/?#]*/?$", re.IGNORECASE)

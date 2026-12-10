@@ -14,17 +14,22 @@ from description import (
     BLOCK_PARAM,
     BLOCK_TABLE,
     blocks_to_text,
+    roll_dice,
+    roll_dice_details,
+    split_dice_runs,
 )
 
-FONT_TABLE = ("Georgia", 10)
-FONT_TABLE_BOLD = ("Georgia", 10, "bold")
-FONT_BODY_BOLD = ("Georgia", 11, "bold")
-FONT_BODY_ITALIC = ("Georgia", 11, "italic")
-FONT_BODY_BOLD_ITALIC = ("Georgia", 11, "bold italic")
-FONT_SUP = ("Georgia", 8)
-FONT_SUP_BOLD = ("Georgia", 8, "bold")
-FONT_HEAD_LINE = ("Georgia", 10, "italic")
-FONT_SECTION = ("Georgia", 12, "bold")
+_BODY_FAMILY = theme.FONT_BODY[0]
+_BODY_SIZE = theme.FONT_BODY[1]
+FONT_TABLE = (_BODY_FAMILY, max(9, _BODY_SIZE - 1))
+FONT_TABLE_BOLD = (_BODY_FAMILY, max(9, _BODY_SIZE - 1), "bold")
+FONT_BODY_BOLD = (_BODY_FAMILY, _BODY_SIZE, "bold")
+FONT_BODY_ITALIC = (_BODY_FAMILY, _BODY_SIZE, "italic")
+FONT_BODY_BOLD_ITALIC = (_BODY_FAMILY, _BODY_SIZE, "bold italic")
+FONT_SUP = (_BODY_FAMILY, max(7, _BODY_SIZE - 3))
+FONT_SUP_BOLD = (_BODY_FAMILY, max(7, _BODY_SIZE - 3), "bold")
+FONT_HEAD_LINE = (_BODY_FAMILY, max(9, _BODY_SIZE - 1), "italic")
+FONT_SECTION = theme.FONT_HEADING
 
 
 class WrappedText(tk.Text):
@@ -52,7 +57,10 @@ class WrappedText(tk.Text):
             **kwargs,
         )
         self._pending = False
-        self._runs = list(runs or [])
+        self._runs = split_dice_runs(list(runs or []))
+        self._dice_info = []
+        self._dice_results = {}
+        self._dice_seq = 0
         self._fonts = {}
         self._space = None
         self._on_creature = on_creature
@@ -90,9 +98,48 @@ class WrappedText(tk.Text):
             text = str(run.get("text") or "")
             if not text:
                 continue
-            self.insert("end", text, self._tags_for(run))
+            if run.get("dice"):
+                self._insert_dice(run)
+            else:
+                self.insert("end", text, self._tags_for(run))
         self.configure(state="disabled")
         self.bind("<Configure>", self._schedule_fit)
+
+    def _insert_dice(self, run):
+        """Вставляет обозначение кости с подчёркиванием и обработчиком."""
+        index = self._dice_seq
+        self._dice_seq += 1
+        tag = "dice:%d" % index
+        end_mark = "diceend:%d" % index
+        self._dice_info.append(run.get("dice") or {})
+        self.tag_configure(tag, underline=True, foreground=theme.ACCENT_DARK)
+        self.tag_bind(tag, "<Button-1>",
+                      lambda event, i=index: self._roll_dice(i))
+        self.insert("end", str(run.get("text") or ""),
+                    tuple(self._tags_for(run)) + (tag,))
+        self.mark_set(end_mark, "end-1c")
+        self.mark_gravity(end_mark, "left")
+
+    def _roll_dice(self, index):
+        try:
+            info = self._dice_info[index]
+        except IndexError:
+            return "break"
+        details = roll_dice_details(info)
+        value = details["total"]
+        note = " крит!" if details.get("critical") else ""
+        result_tag = "dice-result:%d" % index
+        self.configure(state="normal")
+        ranges = self.tag_ranges(result_tag)
+        if ranges:
+            self.delete(ranges[0], ranges[1])
+        self.insert("diceend:%d" % index,
+                    " (={}{})".format(value, note), (result_tag,))
+        self.tag_configure(result_tag, foreground=theme.INK_SOFT)
+        self._dice_results[index] = value
+        self.configure(state="disabled")
+        self._schedule_fit()
+        return "break"
 
     def _prepare_creature(self, path):
         """Готовит тег ссылки на существо: подчёркивание и клик."""
@@ -149,7 +196,8 @@ class WrappedText(tk.Text):
             return None
         target = next(
             (tag for tag in tags
-             if tag.startswith("creature:") or tag.startswith("spell:")),
+             if tag.startswith("creature:") or tag.startswith("spell:")
+             or tag.startswith("dice:")),
             None,
         )
         self._set_cursor("hand2" if target else "arrow")
@@ -326,6 +374,8 @@ class WrappedText(tk.Text):
                 return
             width = getattr(self, "_event_width", 0) or self.winfo_width()
             lines = self._measure_lines(max(10, int(width) - 2))
+            if self._dice_results:
+                lines += 1
             if int(self.cget("height")) != lines:
                 self.configure(height=lines)
         except Exception:
@@ -346,7 +396,7 @@ class DescriptionView(tk.Frame):
             highlightthickness=1,
             bd=0,
         )
-        self.pad = 16
+        self.pad = 20
         self._width = 0
         self._texts = []
         self._wrapped = []
@@ -519,14 +569,14 @@ class DescriptionView(tk.Frame):
             pass
 
     def _add_wrapped(self, text, font, color, top=0, bottom=4, inset=0, **kwargs):
+        kwargs.setdefault("justify", "left")
+        kwargs.setdefault("anchor", "w")
         label = tk.Label(
             self.inner,
             text=text,
             font=font,
             bg=theme.PAGE_LIGHT,
             fg=color,
-            justify="left",
-            anchor="w",
             wraplength=360,
             **kwargs,
         )
@@ -585,8 +635,20 @@ class DescriptionView(tk.Frame):
         self._blocks = []
         self._clear()
         if self._message:
+            lowered = self._message.lower()
+            error = any(word in lowered for word in (
+                "не удалось", "ошиб", "соединен", "нет сети", "недоступ"))
+            icon_name = "cloud_off" if error else "book"
+            icon = theme.icon_photo(
+                self.inner, icon_name, 34,
+                "danger" if error else "gold_dark")
+            if icon is not None:
+                tk.Label(
+                    self.inner, image=icon, bg=theme.PAGE_LIGHT,
+                ).pack(pady=(18, 6))
             self._add_wrapped(
-                self._message, theme.FONT_SUBTITLE, theme.INK_SOFT, top=14, bottom=14
+                self._message, theme.FONT_SUBTITLE, theme.INK_SOFT,
+                top=2, bottom=14, justify="center", anchor="center",
             )
         self._apply_width()
         self._bind_wheel()
@@ -599,8 +661,16 @@ class DescriptionView(tk.Frame):
         self._clear()
         if self._title:
             self._add_wrapped(
-                self._title, theme.FONT_HEADING, theme.ACCENT_DARK, top=14, bottom=8
+                "ИЗ КНИГИ ЗАКЛИНАНИЙ", theme.FONT_EYEBROW,
+                theme.INK_SOFT, top=12, bottom=2,
             )
+            title_label = self._add_wrapped(
+                self._title, theme.FONT_NAME, theme.ACCENT_DARK,
+                top=0, bottom=4,
+            )
+            if title_label is not None:
+                line = tk.Frame(self.inner, bg=theme.GOLD, height=1)
+                line.pack(fill="x", padx=self.pad, pady=(0, 10))
         for block in self._blocks:
             if not isinstance(block, dict):
                 continue
@@ -626,8 +696,10 @@ class DescriptionView(tk.Frame):
                     FONT_SECTION,
                     theme.ACCENT_DARK,
                     top=12,
-                    bottom=3,
+                    bottom=2,
                 )
+                rule = tk.Frame(self.inner, bg=theme.GOLD, height=1)
+                rule.pack(fill="x", padx=self.pad, pady=(0, 7))
             elif kind == BLOCK_LIST:
                 for item in block.get("items") or []:
                     runs = [{"text": "•   "}] + list(item or [])
@@ -657,7 +729,7 @@ class DescriptionView(tk.Frame):
             for column in range(columns):
                 value = str(row[column]) if column < len(row) else ""
                 if is_header:
-                    background = theme.PAGE_DEEP
+                    background = theme.ACCENT_DARK
                     font = FONT_TABLE_BOLD
                     anchor = "center" if centered[column] else "w"
                 else:
@@ -669,7 +741,7 @@ class DescriptionView(tk.Frame):
                     text=value,
                     font=font,
                     bg=background,
-                    fg=theme.INK,
+                    fg=theme.SELECT_FG if is_header else theme.INK,
                     justify="center" if anchor == "center" else "left",
                     anchor=anchor,
                     wraplength=150,
