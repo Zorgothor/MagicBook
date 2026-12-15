@@ -49,6 +49,7 @@ public class Store {
         public int maxHp;
         public boolean dead;
         public int initiative;
+        public int number;
 
         public SceneCreature(String link, String name) {
             this("creature", link, name, -1);
@@ -67,6 +68,7 @@ public class Store {
             this.hp = this.maxHp;
             this.dead = false;
             this.initiative = 0;
+            this.number = 0;
         }
     }
 
@@ -287,6 +289,7 @@ public class Store {
             title = key;
         }
         scene.creatures.add(new SceneCreature(key, title, maxHp));
+        normalizeSceneCreatureNumbers(scene);
         sortScene(scene);
         save();
         return true;
@@ -300,6 +303,7 @@ public class Store {
         }
         scene.creatures.add(new SceneCreature(
                 "player", "", title, maxHp));
+        normalizeSceneCreatureNumbers(scene);
         sortScene(scene);
         save();
         return true;
@@ -423,30 +427,88 @@ public class Store {
         return NUMBER_SUFFIX.matcher(text).replaceFirst("").trim();
     }
 
-    public static List<String> sceneCreatureLabels(Scene scene) {
-        List<String> labels = new ArrayList<>();
-        if (scene == null) {
-            return labels;
+    private static String sceneCreatureKey(SceneCreature creature) {
+        String link = creature.link == null ? "" : creature.link.trim();
+        if (!link.isEmpty()) {
+            return link;
         }
+        return baseCreatureName(creature.name).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean normalizeSceneCreatureNumbers(Scene scene) {
+        if (scene == null) {
+            return false;
+        }
+        boolean changed = false;
         Map<String, List<Integer>> groups = new LinkedHashMap<>();
-        Map<String, String> bases = new LinkedHashMap<>();
         for (int index = 0; index < scene.creatures.size(); index++) {
             SceneCreature creature = scene.creatures.get(index);
-            String link = creature.link == null ? "" : creature.link.trim();
-            String name = baseCreatureName(creature.name);
-            String key = link.isEmpty() ? name.toLowerCase(Locale.ROOT) : link;
+            if (creature == null) {
+                continue;
+            }
+            if (creature.number < 0) {
+                creature.number = 0;
+                changed = true;
+            }
+            String key = sceneCreatureKey(creature);
             List<Integer> positions = groups.get(key);
             if (positions == null) {
                 positions = new ArrayList<>();
                 groups.put(key, positions);
             }
-            positions.add(index);
+            positions.add(Integer.valueOf(index));
+        }
+        for (List<Integer> positions : groups.values()) {
+            Set<Integer> used = new HashSet<>();
+            for (Integer position : positions) {
+                SceneCreature creature =
+                        scene.creatures.get(position.intValue());
+                if (creature.number <= 0) {
+                    continue;
+                }
+                if (!used.add(Integer.valueOf(creature.number))) {
+                    creature.number = 0;
+                    changed = true;
+                }
+            }
+            if (positions.size() <= 1 && used.isEmpty()) {
+                continue;
+            }
+            int next = 1;
+            for (Integer number : used) {
+                if (number.intValue() >= next) {
+                    next = number.intValue() + 1;
+                }
+            }
+            for (Integer position : positions) {
+                SceneCreature creature =
+                        scene.creatures.get(position.intValue());
+                if (creature.number > 0) {
+                    continue;
+                }
+                creature.number = next++;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    public static List<String> sceneCreatureLabels(Scene scene) {
+        List<String> labels = new ArrayList<>();
+        if (scene == null) {
+            return labels;
+        }
+        normalizeSceneCreatureNumbers(scene);
+        Map<String, String> bases = new LinkedHashMap<>();
+        for (SceneCreature creature : scene.creatures) {
+            String link = creature.link == null ? "" : creature.link.trim();
+            String name = baseCreatureName(creature.name);
+            String key = link.isEmpty() ? name.toLowerCase(Locale.ROOT) : link;
             if (!bases.containsKey(key)) {
                 bases.put(key, name.isEmpty()
                         ? (link.isEmpty() ? "Существо" : link) : name);
             }
         }
-        Map<String, Integer> counters = new LinkedHashMap<>();
         for (SceneCreature creature : scene.creatures) {
             String link = creature.link == null ? "" : creature.link.trim();
             String name = baseCreatureName(creature.name);
@@ -455,12 +517,8 @@ public class Store {
             if (base == null || base.isEmpty()) {
                 base = "Существо";
             }
-            List<Integer> positions = groups.get(key);
-            if (positions != null && positions.size() > 1) {
-                Integer count = counters.get(key);
-                int next = count == null ? 1 : count.intValue() + 1;
-                counters.put(key, next);
-                labels.add(base + " №" + next);
+            if (creature.number > 0) {
+                labels.add(base + " №" + creature.number);
             } else {
                 labels.add(base);
             }
@@ -743,6 +801,7 @@ public class Store {
                     item.put("dead", creature.dead);
                     item.put("initiative", clampInitiative(
                             creature.initiative));
+                    item.put("number", Math.max(0, creature.number));
                     sceneCreatures.put(item);
                 }
                 sceneObject.put("creatures", sceneCreatures);
@@ -968,12 +1027,20 @@ public class Store {
                                     }
                                     loadedCreature.initiative = clampInitiative(
                                             entry.optInt("initiative", 0));
+                                    loadedCreature.number = Math.max(0,
+                                            entry.optInt("number", 0));
+                                    if (!entry.has("number")) {
+                                        needsSave = true;
+                                    }
                                     loadedCreature.hp = hp;
                                     loadedCreature.dead = maxHp > 0 && hp <= 0;
                                     scene.creatures.add(loadedCreature);
                                 }
                             }
                             sortScene(scene);
+                            if (normalizeSceneCreatureNumbers(scene)) {
+                                needsSave = true;
+                            }
                             loadedScenes.add(scene);
                         }
                     }

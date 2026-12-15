@@ -101,6 +101,48 @@ check('numbering survives reload',
       scene_creature_labels(reloaded.get_scene(scene['id'])['creatures'])
       == ['Гарпия №1', 'Гарпия №2', 'Гарпия №3', 'Дретч'])
 
+stable = manager.create_scene()
+for _ in range(3):
+    manager.add_scene_creature(
+        stable['id'], '/bestiary/598-harpy/', 'Гарпия', max_hp=7)
+stable_creatures = manager.get_scene(stable['id'])['creatures']
+stable_ids = [item['id'] for item in stable_creatures]
+stable_before = dict(zip(
+    stable_ids, scene_creature_labels(stable_creatures)))
+manager.set_scene_creature_initiative_by_id(stable['id'], stable_ids[1], 42)
+stable_creatures = manager.get_scene(stable['id'])['creatures']
+stable_after = dict(zip(
+    [item['id'] for item in stable_creatures],
+    scene_creature_labels(stable_creatures)))
+check('number stays with creature after initiative change',
+      stable_after == stable_before
+      and stable_before[stable_ids[1]] == 'Гарпия №2')
+delete_index = next(
+    index for index, item in enumerate(stable_creatures)
+    if item['id'] == stable_ids[0])
+manager.delete_scene_creature(stable['id'], delete_index)
+remaining = manager.get_scene(stable['id'])['creatures']
+check('deleting a duplicate keeps other numbers',
+      sorted(scene_creature_labels(remaining)) == ['Гарпия №2', 'Гарпия №3'])
+manager.add_scene_creature(
+    stable['id'], '/bestiary/598-harpy/', 'Гарпия', max_hp=7)
+stable_creatures = manager.get_scene(stable['id'])['creatures']
+stable_labels = dict(zip(
+    [item['id'] for item in stable_creatures],
+    scene_creature_labels(stable_creatures)))
+new_ids = [item['id'] for item in stable_creatures
+           if item['id'] not in stable_ids]
+check('new duplicate gets next number',
+      len(new_ids) == 1 and stable_labels[new_ids[0]] == 'Гарпия №4'
+      and stable_labels[stable_ids[1]] == 'Гарпия №2'
+      and stable_labels[stable_ids[2]] == 'Гарпия №3')
+stable_reloaded = CharacterManager().get_scene(stable['id'])['creatures']
+stable_reloaded_labels = dict(zip(
+    [item['id'] for item in stable_reloaded],
+    scene_creature_labels(stable_reloaded)))
+check('stable numbers survive reload',
+      stable_reloaded_labels == stable_labels)
+
 hp_blocks = [
     {'type': 'param', 'label': [{'text': 'Класс Доспеха'}],
      'value': [{'text': '15'}]},

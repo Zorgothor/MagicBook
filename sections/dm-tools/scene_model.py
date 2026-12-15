@@ -73,32 +73,29 @@ def scene_initiative_order(creatures):
 
 
 def scene_creature_labels(creatures):
-    """Подписи существ сцены: одинаковые существа получают номера."""
+    """Подписи существ сцены: одинаковые существа получают постоянные номера."""
     items = list(creatures or [])
-    groups = {}
     bases = {}
-    for index, creature in enumerate(items):
+    for creature in items:
         if not isinstance(creature, dict):
             creature = {}
         link = str(creature.get("link") or "").strip()
         name = _base_creature_name(creature.get("name"))
         key = link or name.casefold()
-        groups.setdefault(key, []).append(index)
         if key not in bases:
             bases[key] = name or link or "Существо"
 
-    labels = [""] * len(items)
-    counters = {}
-    for index, creature in enumerate(items):
+    labels = []
+    for creature in items:
         if not isinstance(creature, dict):
             creature = {}
         link = str(creature.get("link") or "").strip()
         name = _base_creature_name(creature.get("name"))
         key = link or name.casefold()
         base = bases.get(key) or "Существо"
-        if len(groups.get(key, ())) > 1:
-            counters[key] = counters.get(key, 0) + 1
-            labels[index] = "{} №{}".format(base, counters[key])
+        number = _scene_int(creature.get("number"), 0)
+        if number > 0:
+            labels.append("{} №{}".format(base, number))
         else:
-            labels[index] = base
+            labels.append(base)
     return labels

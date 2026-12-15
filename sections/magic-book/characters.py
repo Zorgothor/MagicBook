@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import uuid
 
@@ -17,6 +18,71 @@ from spells import Spell
 SAVE_VERSION = 2
 BACKUP_SUFFIX = ".backup.json"
 MAX_INITIATIVE = 99
+_NUMBER_SUFFIX = re.compile(r"\s+№\s*\d+\s*$")
+
+
+def _scene_creature_base_name(value):
+    text = str(value or "").strip()
+    return _NUMBER_SUFFIX.sub("", text).strip()
+
+
+def _scene_creature_number(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return number if number > 0 else 0
+
+
+def _scene_creature_key(creature):
+    link = str(creature.get("link") or "").strip()
+    if link:
+        return link
+    return _scene_creature_base_name(creature.get("name")).casefold()
+
+
+def _ensure_scene_creature_numbers(creatures):
+    """Закрепляет номера одинаковых существ; True, если что-то изменилось."""
+    if not isinstance(creatures, list):
+        return False
+    changed = False
+    for creature in creatures:
+        if not isinstance(creature, dict):
+            continue
+        raw = creature.get("number", 0)
+        number = _scene_creature_number(raw)
+        if raw != number:
+            creature["number"] = number
+            changed = True
+    groups = {}
+    for index, creature in enumerate(creatures):
+        if not isinstance(creature, dict):
+            continue
+        key = _scene_creature_key(creature)
+        groups.setdefault(key, []).append(index)
+    for indices in groups.values():
+        used = set()
+        for index in indices:
+            creature = creatures[index]
+            number = _scene_creature_number(creature.get("number"))
+            if number <= 0:
+                continue
+            if number in used:
+                creature["number"] = 0
+                changed = True
+            else:
+                used.add(number)
+        if len(indices) <= 1 and not used:
+            continue
+        next_number = max(used) + 1 if used else 1
+        for index in indices:
+            creature = creatures[index]
+            if _scene_creature_number(creature.get("number")) > 0:
+                continue
+            creature["number"] = next_number
+            next_number += 1
+            changed = True
+    return changed
 
 
 def _initiative_value(value):
@@ -324,7 +390,9 @@ class CharacterManager:
             "max_hp": max_value,
             "dead": False,
             "initiative": 0,
+            "number": 0,
         })
+        _ensure_scene_creature_numbers(scene.get("creatures") or [])
         _sort_scene_creatures(scene)
         self.save()
         return scene
@@ -350,7 +418,9 @@ class CharacterManager:
             "max_hp": maximum,
             "dead": False,
             "initiative": 0,
+            "number": 0,
         })
+        _ensure_scene_creature_numbers(scene.get("creatures") or [])
         _sort_scene_creatures(scene)
         self.save()
         return scene
@@ -524,6 +594,8 @@ class CharacterManager:
     def save(self):
         self.prune_descriptions()
         self.prune_creatures()
+        for scene in self.scenes:
+            _ensure_scene_creature_numbers(scene.get("creatures") or [])
         data = {
             "version": SAVE_VERSION,
             "characters": [
@@ -571,6 +643,8 @@ class CharacterManager:
                             "dead": bool(item.get("dead", False)),
                             "initiative": _initiative_value(
                                 item.get("initiative")),
+                            "number": _scene_creature_number(
+                                item.get("number")),
                         }
                         for item in scene.get("creatures") or []
                     ],
@@ -661,6 +735,10 @@ class CharacterManager:
                             creature.get("initiative"))
                         if "initiative" not in creature:
                             migrated = True
+                        raw_number = creature.get("number", 0)
+                        number = _scene_creature_number(raw_number)
+                        if raw_number != number:
+                            migrated = True
                         entries.append({
                             "id": identifier,
                             "type": kind,
@@ -670,6 +748,7 @@ class CharacterManager:
                             "max_hp": max_hp,
                             "dead": max_hp > 0 and hp <= 0,
                             "initiative": initiative,
+                            "number": number,
                         })
                     scene_value = {
                         "id": scene_id,
@@ -677,6 +756,8 @@ class CharacterManager:
                         "creatures": entries,
                     }
                     _sort_scene_creatures(scene_value)
+                    if _ensure_scene_creature_numbers(entries):
+                        migrated = True
                     scenes.append(scene_value)
             raw_creatures = data.get("creatures") or {}
             if isinstance(raw_creatures, dict):
