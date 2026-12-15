@@ -50,6 +50,7 @@ public final class DmToolsScreen extends LinearLayout {
     private TextView initiativeEmptyView;
     private final java.util.Map<String, View> initiativeBlockViews = new java.util.LinkedHashMap<>();
     private final java.util.Map<String, TextView> initiativeNumberViews = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, TextView> initiativeNameViews = new java.util.LinkedHashMap<>();
 
     public DmToolsScreen(MainActivity activity, Store store) {
         super(activity);
@@ -390,6 +391,7 @@ public final class DmToolsScreen extends LinearLayout {
         initiativeEmptyView = null;
         initiativeBlockViews.clear();
         initiativeNumberViews.clear();
+        initiativeNameViews.clear();
 
         LinearLayout nav = new LinearLayout(activity);
         nav.setOrientation(HORIZONTAL);
@@ -696,6 +698,28 @@ public final class DmToolsScreen extends LinearLayout {
                 });
                 row.addView(hp, Ui.margins(activity, -2, -2,
                         5.0f, 0.0f, 3.0f, 0.0f));
+                if (!player) {
+                    TextView duplicate = Ui.iconButton(activity,
+                            "Дублировать существо", "copy", Ui.ACCENT,
+                            16.0f, 36.0f);
+                    duplicate.setContentDescription("Дублировать существо");
+                    duplicate.setOnClickListener(new OnClickListener() {
+                        @Override
+                        public void onClick(View view) {
+                            activity.addCreatureToScene(sceneId,
+                                    creature.link,
+                                    Store.baseCreatureName(creature.name),
+                                    new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            openScene(sceneId);
+                                        }
+                                    });
+                        }
+                    });
+                    row.addView(duplicate, Ui.margins(activity, -2, -2,
+                            0.0f, 0.0f, 2.0f, 0.0f));
+                }
                 TextView delete = Ui.iconButton(activity,
                         "Удалить участника из сцены", "trash", Ui.DANGER,
                         16.0f, 36.0f);
@@ -761,14 +785,30 @@ public final class DmToolsScreen extends LinearLayout {
         }
     }
 
-    private int[] initiativeSize(List<Store.SceneCreature> order) {
+    private static java.util.Map<String, String> initiativeLabelMap(
+            Store.Scene scene) {
+        java.util.Map<String, String> result =
+                new java.util.LinkedHashMap<>();
+        List<String> labels = Store.sceneCreatureLabels(scene);
+        for (int index = 0; index < scene.creatures.size()
+                && index < labels.size(); index++) {
+            result.put(scene.creatures.get(index).id, labels.get(index));
+        }
+        return result;
+    }
+
+    private int[] initiativeSize(List<Store.SceneCreature> order,
+                                 java.util.Map<String, String> labels) {
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setTypeface(Ui.serif());
         paint.setTextSize(activity.getResources().getDisplayMetrics()
                 .scaledDensity * 11.0f);
         int maxWidth = Ui.dp(activity, 82.0f);
         for (Store.SceneCreature creature : order) {
-            String name = creature.name == null ? "Участник" : creature.name;
+            String name = labels.get(creature.id);
+            if (name == null || name.isEmpty()) {
+                name = creature.name == null ? "Участник" : creature.name;
+            }
             int measured = (int) Math.ceil(paint.measureText(name));
             int width = Math.max(Ui.dp(activity, 82.0f),
                     Math.min(Ui.dp(activity, 170.0f),
@@ -778,7 +818,10 @@ public final class DmToolsScreen extends LinearLayout {
         int textWidth = maxWidth - Ui.dp(activity, 16.0f);
         int maxLines = 1;
         for (Store.SceneCreature creature : order) {
-            String name = creature.name == null ? "Участник" : creature.name;
+            String name = labels.get(creature.id);
+            if (name == null || name.isEmpty()) {
+                name = creature.name == null ? "Участник" : creature.name;
+            }
             maxLines = Math.max(maxLines,
                     countTextLines(paint, name, textWidth));
         }
@@ -813,7 +856,9 @@ public final class DmToolsScreen extends LinearLayout {
     }
 
     private View addInitiativeBlock(LinearLayout parent,
-                                    Store.SceneCreature creature,
+                                    final String sceneId,
+                                    final Store.SceneCreature creature,
+                                    String label,
                                     int position, int width, int height,
                                     int maxLines) {
         LinearLayout block = new LinearLayout(activity);
@@ -829,9 +874,10 @@ public final class DmToolsScreen extends LinearLayout {
         number.setPadding(Ui.dp(activity, 5.0f), Ui.dp(activity, 1.0f),
                 Ui.dp(activity, 5.0f), Ui.dp(activity, 1.0f));
         block.addView(number, new LinearLayout.LayoutParams(-1, -2));
-        TextView name = Ui.text(activity,
-                creature.name == null ? "Участник" : creature.name,
-                11.0f, Ui.INK);
+        String displayName = (label == null || label.isEmpty())
+                ? (creature.name == null ? "Участник" : creature.name)
+                : label;
+        TextView name = Ui.text(activity, displayName, 11.0f, Ui.INK);
         name.setGravity(Gravity.CENTER);
         name.setMaxLines(maxLines);
         name.setLineSpacing(0, 1.0f);
@@ -846,11 +892,21 @@ public final class DmToolsScreen extends LinearLayout {
         parent.addView(block, params);
         initiativeBlockViews.put(creature.id, block);
         initiativeNumberViews.put(creature.id, number);
+        initiativeNameViews.put(creature.id, name);
+        block.setClickable(true);
+        block.setFocusable(true);
+        block.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showHpDialogById(sceneId, creature.id, true);
+            }
+        });
         return block;
     }
 
     private void buildInitiativePanel(Store.Scene scene) {
         List<Store.SceneCreature> order = Store.initiativeOrder(scene);
+        java.util.Map<String, String> labelById = initiativeLabelMap(scene);
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(Ui.dp(activity, 8.0f), Ui.dp(activity, 6.0f),
@@ -889,9 +945,11 @@ public final class DmToolsScreen extends LinearLayout {
         } else {
             empty.setVisibility(GONE);
             scroller.setVisibility(VISIBLE);
-            int[] size = initiativeSize(order);
+            int[] size = initiativeSize(order, labelById);
             for (int index = 0; index < order.size(); index++) {
-                addInitiativeBlock(blocks, order.get(index), index + 1,
+                Store.SceneCreature item = order.get(index);
+                addInitiativeBlock(blocks, scene.id, item,
+                        labelById.get(item.id), index + 1,
                         size[0], size[1], size[2]);
             }
         }
@@ -956,13 +1014,16 @@ public final class DmToolsScreen extends LinearLayout {
             if (initiativeEmptyView != null) {
                 initiativeEmptyView.setVisibility(GONE);
             }
-            int[] size = initiativeSize(order);
+            java.util.Map<String, String> labelById = initiativeLabelMap(scene);
+            int[] size = initiativeSize(order, labelById);
             for (int index = 0; index < order.size(); index++) {
                 Store.SceneCreature creature = order.get(index);
+                String label = labelById.get(creature.id);
                 View block = initiativeBlockViews.get(creature.id);
                 if (block == null) {
-                    block = addInitiativeBlock(initiativeBlocks, creature,
-                            index + 1, size[0], size[1], size[2]);
+                    block = addInitiativeBlock(initiativeBlocks, sceneId,
+                            creature, label, index + 1,
+                            size[0], size[1], size[2]);
                 } else {
                     ViewGroup parent = (ViewGroup) block.getParent();
                     if (parent != null) {
@@ -974,6 +1035,10 @@ public final class DmToolsScreen extends LinearLayout {
                     TextView number = initiativeNumberViews.get(creature.id);
                     if (number != null) {
                         number.setText(String.valueOf(index + 1));
+                    }
+                    TextView nameView = initiativeNameViews.get(creature.id);
+                    if (nameView != null && label != null) {
+                        nameView.setText(label);
                     }
                 }
             }
@@ -1007,9 +1072,14 @@ public final class DmToolsScreen extends LinearLayout {
     }
 
     private void showHpDialogById(String sceneId, String creatureId) {
+        showHpDialogById(sceneId, creatureId, false);
+    }
+
+    private void showHpDialogById(String sceneId, String creatureId,
+                                  boolean includeInitiative) {
         int index = findSceneIndex(sceneId, creatureId);
         if (index >= 0) {
-            showHpDialog(sceneId, index);
+            showHpDialog(sceneId, index, includeInitiative);
         }
     }
 
@@ -1107,65 +1177,102 @@ public final class DmToolsScreen extends LinearLayout {
         return creature.hp + "/" + creature.maxHp + " HP";
     }
 
-    private void showHpDialog(final String sceneId, final int index) {
+    private void showHpDialog(final String sceneId, final int index,
+                              final boolean includeInitiative) {
         Store.Scene scene = store.getScene(sceneId);
         if (scene == null || index < 0 || index >= scene.creatures.size()) {
             return;
         }
         final Store.SceneCreature creature = scene.creatures.get(index);
-        if (creature.maxHp <= 0) {
+        if (creature.maxHp <= 0 && !includeInitiative) {
             activity.ensureSceneHealth(sceneId);
             Toast.makeText(activity, "Здоровье ещё загружается",
                     Toast.LENGTH_SHORT).show();
             return;
         }
         final int maxHp = creature.maxHp;
-        final int hp = Math.max(0, Math.min(creature.hp, maxHp));
-
+        final int hp = maxHp > 0 ? Math.max(0, Math.min(creature.hp, maxHp)) : 0;
         LinearLayout form = new LinearLayout(activity);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.addView(Ui.text(activity,
-                "Текущее здоровье: " + hp + "/" + maxHp + " HP",
-                13.0f, Ui.INK_SOFT));
-        final EditText input = new EditText(activity);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setHint("Количество HP");
-        input.setSingleLine(true);
-        input.setTextSize(16.0f);
-        input.setTypeface(Ui.serif());
-        input.setTextColor(Ui.INK);
-        input.setHintTextColor(Ui.INK_SOFT);
-        input.setBackground(Ui.rounded(Ui.PAGE_LIGHT, Ui.GOLD_DARK,
-                Ui.dp(activity, 1.0f), Ui.dp(activity, 6.0f)));
-        input.setPadding(Ui.dp(activity, 10.0f), Ui.dp(activity, 6.0f),
-                Ui.dp(activity, 10.0f), Ui.dp(activity, 6.0f));
-        form.addView(input, Ui.margins(activity, -1, -2,
-                0.0f, 8.0f, 0.0f, 8.0f));
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        form.addView(actions, new LayoutParams(-1, -2));
         final android.app.Dialog[] holder = new android.app.Dialog[1];
-        TextView damage = Ui.button(activity, "Урон", true, true, "swords");
-        damage.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                applyHp(holder[0], input, sceneId, index, false);
-            }
-        });
-        actions.addView(damage, new LayoutParams(0, -2, 1.0f));
-        TextView heal = Ui.button(activity, "Лечение", false, true, "heart");
-        heal.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                applyHp(holder[0], input, sceneId, index, true);
-            }
-        });
-        actions.addView(heal, Ui.margins(activity, 0, -2,
-                8.0f, 0.0f, 0.0f, 0.0f));
-        ((LinearLayout.LayoutParams) heal.getLayoutParams()).weight = 1.0f;
-
-        holder[0] = BookDialog.custom(activity, "Изменить здоровье", form,
-                input);
+        final EditText[] hpInput = new EditText[1];
+        if (maxHp > 0) {
+            form.addView(Ui.text(activity,
+                    "Текущее здоровье: " + hp + "/" + maxHp + " HP",
+                    13.0f, Ui.INK_SOFT));
+            EditText input = dialogInput("Количество HP", true);
+            hpInput[0] = input;
+            form.addView(input, Ui.margins(activity, -1, -2,
+                    0.0f, 8.0f, 0.0f, 8.0f));
+            LinearLayout actions = new LinearLayout(activity);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            form.addView(actions, new LayoutParams(-1, -2));
+            TextView damage = Ui.button(activity, "Урон", true, true, "swords");
+            damage.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    applyHp(holder[0], hpInput[0], sceneId, index, false);
+                }
+            });
+            actions.addView(damage, new LayoutParams(0, -2, 1.0f));
+            TextView heal = Ui.button(activity, "Лечение", false, true, "heart");
+            heal.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    applyHp(holder[0], hpInput[0], sceneId, index, true);
+                }
+            });
+            actions.addView(heal, Ui.margins(activity, 0, -2,
+                    8.0f, 0.0f, 0.0f, 0.0f));
+            ((LinearLayout.LayoutParams) heal.getLayoutParams()).weight = 1.0f;
+        } else {
+            form.addView(Ui.text(activity, "Здоровье ещё загружается",
+                    13.0f, Ui.INK_SOFT));
+        }
+        if (includeInitiative) {
+            form.addView(Ui.text(activity, "Инициатива (0–99)",
+                    12.5f, Ui.INK_SOFT), Ui.margins(activity, -1, -2,
+                    0.0f, 10.0f, 0.0f, 4.0f));
+            final EditText initInput = dialogInput("Инициатива", true);
+            initInput.setFilters(new InputFilter[]{
+                    new InputFilter.LengthFilter(2)});
+            initInput.setText(String.valueOf(Math.max(0,
+                    Math.min(Store.MAX_INITIATIVE, creature.initiative))));
+            form.addView(initInput, new LayoutParams(-1, -2));
+            TextView applyInitiative = Ui.button(activity,
+                    "Применить инициативу", false, true, "check");
+            applyInitiative.setOnClickListener(new OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    String raw = initInput.getText().toString().trim();
+                    int value = -1;
+                    if (raw.matches("\\d+")) {
+                        try {
+                            value = Integer.parseInt(raw);
+                        } catch (Exception ignored) {
+                            value = -1;
+                        }
+                    }
+                    if (value < 0 || value > Store.MAX_INITIATIVE) {
+                        initInput.setError("Введите число от 0 до 99");
+                        return;
+                    }
+                    if (store.setSceneCreatureInitiativeById(
+                            sceneId, creature.id, value)) {
+                        if (holder[0] != null) {
+                            holder[0].dismiss();
+                        }
+                        openScene(sceneId);
+                    }
+                }
+            });
+            form.addView(applyInitiative, Ui.margins(activity, -1, -2,
+                    0.0f, 6.0f, 0.0f, 0.0f));
+        }
+        holder[0] = BookDialog.custom(activity,
+                includeInitiative ? "Здоровье и инициатива"
+                        : "Изменить здоровье",
+                form, null);
     }
 
     private void applyHp(android.app.Dialog dialog, EditText input, String sceneId,

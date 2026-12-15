@@ -14,14 +14,26 @@ class InitiativeMixin:
         self._initiative_scene_id = scene_id
         self.open_scene(scene_id)
 
-    def _initiative_dimensions(self, order):
+    def _initiative_labels_by_id(self, scene):
+        creatures = scene.get("creatures") or []
+        labels = scene_creature_labels(creatures)
+        result = {}
+        for index, creature in enumerate(creatures):
+            participant_id = str(creature.get("id") or "")
+            if participant_id and index < len(labels):
+                result[participant_id] = labels[index]
+        return result
+
+    def _initiative_dimensions(self, order, labels_by_id=None):
         """Единый размер блоков под самое длинное название."""
         import re
         font = tkfont.Font(font=theme.FONT_TINY)
         text_width = theme.scaled(self.root, 150)
         max_lines = 1
         for creature in order:
-            name = str(creature.get("name") or "Участник")
+            participant_id = str(creature.get("id") or "")
+            name = str((labels_by_id or {}).get(participant_id)
+                       or creature.get("name") or "Участник")
             lines = 1
             x = 0.0
             pending = 0.0
@@ -46,8 +58,8 @@ class InitiativeMixin:
         )
         return width, height, text_width, max_lines
 
-    def _make_initiative_block(self, parent, creature, position,
-                               width, height, text_width, max_lines):
+    def _make_initiative_block(self, parent, scene_id, creature, label,
+                               position, width, height, text_width, max_lines):
         block = tk.Frame(
             parent, width=width, height=height, bg=theme.PAGE,
             highlightbackground=theme.GOLD_DARK,
@@ -63,7 +75,7 @@ class InitiativeMixin:
         )
         number.grid(row=0, column=0, sticky="ew", padx=4, pady=(4, 0))
         name = tk.Label(
-            block, text=str(creature.get("name") or "Участник"),
+            block, text=str(label or creature.get("name") or "Участник"),
             font=theme.FONT_TINY, bg=theme.PAGE, fg=theme.INK,
             wraplength=text_width, justify="center", anchor="center",
             height=max_lines,
@@ -80,10 +92,24 @@ class InitiativeMixin:
         if participant_id:
             self._initiative_blocks[participant_id] = block
             self._initiative_numbers[participant_id] = number
+            self._initiative_names[participant_id] = name
+
+            def open_participant(event=None, sid=scene_id,
+                                 pid=participant_id):
+                self._open_hp_dialog_by_id(
+                    sid, pid, show_initiative=True)
+
+            for widget in (block, number, name, hp):
+                try:
+                    widget.configure(cursor="hand2")
+                    widget.bind("<Button-1>", open_participant)
+                except Exception:
+                    pass
         return block
 
     def _build_initiative_panel(self, scene):
         order = scene_initiative_order(scene.get("creatures") or [])
+        labels_by_id = self._initiative_labels_by_id(scene)
         panel = tk.Frame(
             self.body, bg=theme.PAGE_LIGHT,
             highlightbackground=theme.GOLD_DARK, highlightthickness=1,
@@ -102,7 +128,7 @@ class InitiativeMixin:
         )
 
         width, height, text_width, max_lines = (
-            self._initiative_dimensions(order) if order else
+            self._initiative_dimensions(order, labels_by_id) if order else
             (theme.scaled(self.root, 168), theme.scaled(self.root, 80),
              theme.scaled(self.root, 150), 1))
         holder = tk.Frame(panel, bg=theme.PAGE_LIGHT)
@@ -157,9 +183,12 @@ class InitiativeMixin:
         if order:
             holder.pack(fill="x", padx=4, before=clear_button)
             for position, creature in enumerate(order, start=1):
+                participant_id = str(creature.get("id") or "")
+                label = (labels_by_id.get(participant_id)
+                         or str(creature.get("name") or "Участник"))
                 self._make_initiative_block(
-                    inner, creature, position, width, height,
-                    text_width, max_lines)
+                    inner, str(scene.get("id") or ""), creature, label,
+                    position, width, height, text_width, max_lines)
             canvas.after_idle(update_scrollbar)
             self.root.after(120, update_scrollbar)
             self.root.after(350, update_scrollbar)
@@ -178,11 +207,13 @@ class InitiativeMixin:
         except Exception:
             return
         order = scene_initiative_order(scene.get("creatures") or [])
+        labels_by_id = self._initiative_labels_by_id(scene)
         new_ids = [str(item.get("id") or "") for item in order]
         old_ids = set(self._initiative_blocks)
         for participant_id in old_ids - set(new_ids):
             block = self._initiative_blocks.pop(participant_id, None)
             self._initiative_numbers.pop(participant_id, None)
+            self._initiative_names.pop(participant_id, None)
             if block is not None:
                 block.destroy()
         holder = self._initiative_holder
@@ -200,7 +231,7 @@ class InitiativeMixin:
         if empty is not None and empty.winfo_ismapped():
             empty.pack_forget()
         width, height, text_width, max_lines = (
-            self._initiative_dimensions(order))
+            self._initiative_dimensions(order, labels_by_id))
         try:
             canvas.configure(height=max(
                 theme.scaled(self.root, 104),
@@ -210,16 +241,22 @@ class InitiativeMixin:
         xview = canvas.xview()
         for position, creature in enumerate(order, start=1):
             participant_id = str(creature.get("id") or "")
+            label = (labels_by_id.get(participant_id)
+                     or str(creature.get("name") or "Участник"))
             block = self._initiative_blocks.get(participant_id)
             if block is None:
                 block = self._make_initiative_block(
-                    container, creature, position, width, height,
+                    container, str(scene.get("id") or ""), creature,
+                    label, position, width, height,
                     text_width, max_lines)
             else:
                 block.grid_configure(row=0, column=position - 1)
                 number = self._initiative_numbers.get(participant_id)
                 if number is not None:
                     number.configure(text=str(position))
+                name_label = self._initiative_names.get(participant_id)
+                if name_label is not None:
+                    name_label.configure(text=label)
         def restore():
             try:
                 if canvas.winfo_exists():
@@ -246,6 +283,15 @@ class InitiativeMixin:
             name = self._scene_row_names.get(participant_id)
             if name is not None:
                 name.configure(text=labels[index])
+            entry = self._scene_row_entries.get(participant_id)
+            if entry is not None:
+                value = str(scene_creature_initiative(creature))
+                try:
+                    if entry.get().strip() != value:
+                        entry.delete(0, "end")
+                        entry.insert(0, value)
+                except Exception:
+                    pass
         if self.initiative_open:
             self._refresh_initiative_panel(scene)
         if self._scene_canvas is not None and yview is not None:
@@ -266,10 +312,12 @@ class InitiativeMixin:
                 return index
         return -1
 
-    def _open_hp_dialog_by_id(self, scene_id, participant_id):
+    def _open_hp_dialog_by_id(self, scene_id, participant_id,
+                              show_initiative=False):
         index = self._find_scene_index(scene_id, participant_id)
         if index >= 0:
-            self._open_hp_dialog(scene_id, index)
+            self._open_hp_dialog(scene_id, index,
+                                 show_initiative=show_initiative)
 
     def _delete_scene_creature_by_id(self, scene_id, participant_id):
         index = self._find_scene_index(scene_id, participant_id)

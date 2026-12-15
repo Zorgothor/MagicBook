@@ -4,6 +4,7 @@ import tkinter as tk
 
 import theme
 from scene_model import *
+from scene_model import _base_creature_name
 
 
 class SceneScreenMixin:
@@ -108,6 +109,7 @@ class SceneScreenMixin:
         self._clear_body()
         self._scene_rows = {}
         self._scene_row_names = {}
+        self._scene_row_entries = {}
         self._scene_list = None
         self._scene_canvas = None
         self._initiative_panel = None
@@ -115,6 +117,7 @@ class SceneScreenMixin:
         self._initiative_canvas = None
         self._initiative_blocks = {}
         self._initiative_numbers = {}
+        self._initiative_names = {}
         self._initiative_holder = None
         self._initiative_empty_label = None
         self._initiative_clear_button = None
@@ -288,6 +291,7 @@ class SceneScreenMixin:
         if participant_id:
             self._scene_rows[participant_id] = shell
             self._scene_row_names[participant_id] = name
+            self._scene_row_entries[participant_id] = entry
         if not player:
             name.bind(
                 "<Button-1>",
@@ -317,6 +321,16 @@ class SceneScreenMixin:
             activebackground=theme.PAGE_DEEP,
             highlightbackground=theme.PAGE_LIGHT, fg=theme.ACCENT,
         ).pack(side="right")
+        if not player:
+            theme.IconButton(
+                row, icon="copy", tooltip="Дублировать существо", label="",
+                command=lambda: self.add_creature(
+                    scene_id, creature.get("link"),
+                    _base_creature_name(creature.get("name"))),
+                size=15, bg=theme.PAGE_LIGHT,
+                activebackground=theme.PAGE_DEEP,
+                highlightbackground=theme.PAGE_LIGHT, fg=theme.ACCENT,
+            ).pack(side="right", padx=(0, 2))
 
     def _add_creature(self):
         if self.current_scene_id and callable(self.on_pick_creature):

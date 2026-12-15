@@ -472,6 +472,21 @@ public class MainActivity extends Activity {
         this.search.showSearch();
     }
 
+    public void addCreatureToScene(final String sceneId, final String link,
+                            final String name, final Runnable afterAdd) {
+        this.scenes.addCreatureToSceneWithHealth(sceneId, link, name, afterAdd);
+    }
+
+    void runBackground(Runnable task) {
+        if (task == null || this.executor.isShutdown()) {
+            return;
+        }
+        try {
+            this.executor.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
+    }
+
     public void ensureSceneHealth(final String sceneId) {
         this.scenes.ensureSceneHealth(sceneId);
     }

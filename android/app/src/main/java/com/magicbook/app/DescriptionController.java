@@ -180,7 +180,7 @@ final class DescriptionController {
             }
         });
         dialog.show();
-        host.executor.execute(new Runnable() {
+        host.runBackground(new Runnable() {
             @Override
             public void run() {
                 List<DescriptionBlock> loaded = null;
@@ -212,7 +212,7 @@ final class DescriptionController {
         if (!host.creatureLoading.add(key)) {
             return;
         }
-        host.executor.execute(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda11
+        host.runBackground(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda11
             @Override // java.lang.Runnable
             public final void run() {
                 DescriptionController.this.lambda$fetchCreature$18(key, dialog);
@@ -267,7 +267,7 @@ final class DescriptionController {
             return;
         }
         host.creatureLoading.addAll(missing);
-        host.executor.execute(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda8
+        host.runBackground(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda8
             @Override // java.lang.Runnable
             public final void run() {
                 DescriptionController.this.lambda$ensureCreatures$20(missing);
@@ -337,7 +337,7 @@ final class DescriptionController {
             }
         } else {
             host.fetchingCatalog = true;
-            host.executor.execute(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda1
+            host.runBackground(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda1
                 @Override // java.lang.Runnable
                 public final void run() {
                     DescriptionController.this.lambda$loadCatalog$31(onDone);
@@ -448,7 +448,7 @@ final class DescriptionController {
             }
             return;
         }
-        host.executor.execute(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda3
+        host.runBackground(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda3
             @Override // java.lang.Runnable
             public final void run() {
                 DescriptionController.this.lambda$refreshSavedDescriptions$33(saved, linksResolved);
@@ -511,7 +511,7 @@ final class DescriptionController {
         }
     }
     void fetchDescription(final Spell spell, final TextCallback callback) {
-        host.executor.execute(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda0
+        host.runBackground(new Runnable() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda0
             @Override // java.lang.Runnable
             public final void run() {
                 DescriptionController.this.lambda$fetchDescription$37(spell, callback);

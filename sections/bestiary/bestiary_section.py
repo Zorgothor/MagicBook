@@ -322,7 +322,21 @@ class BestiarySection:
                 creature.name, self.search_query)
             and self._allowed(creature)
         ]
+        self.filtered.sort(key=self._search_sort_key)
         self._fill_tree()
+
+    def _search_sort_key(self, creature):
+        query = bestiary_api.normalize_name(self.search_query)
+        name = bestiary_api.normalize_name(creature.name)
+        if not query or name == query:
+            rank = 0
+        elif name.startswith(query):
+            rank = 1
+        elif query in name:
+            rank = 2
+        else:
+            rank = 3
+        return (rank, name, str(creature.name or "").casefold())
 
     def _allowed(self, creature):
         if self._allowed_links is None:
@@ -563,6 +577,11 @@ class BestiarySection:
             on_close=lambda item: self._detail_windows.pop(item, None),
         )
         self._detail_windows[key] = window
+        try:
+            window.lift()
+            window.focus_force()
+        except Exception:
+            pass
 
     def _open_in_bestiary_list(self, path, name=""):
         for row_id, creature in self._row_map.items():

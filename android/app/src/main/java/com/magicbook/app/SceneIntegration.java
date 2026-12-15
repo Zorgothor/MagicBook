@@ -64,7 +64,7 @@ final class SceneIntegration {
         this.host = host;
     }
 
-    private void addCreatureToSceneWithHealth(final String sceneId, final String link,
+    void addCreatureToSceneWithHealth(final String sceneId, final String link,
                                               final String name,
                                               final Runnable afterAdd) {
         String path = DescriptionBlock.creaturePath(link);
@@ -95,7 +95,7 @@ final class SceneIntegration {
             }
         }
         Toast.makeText(host, "Загрузка характеристик…", Toast.LENGTH_SHORT).show();
-        host.executor.execute(new Runnable() {
+        host.runBackground(new Runnable() {
             @Override
             public void run() {
                 DndApi.Creature loaded = null;
@@ -183,7 +183,7 @@ final class SceneIntegration {
             return;
         }
         host.sceneHpLoading.addAll(missing);
-        host.executor.execute(new Runnable() {
+        host.runBackground(new Runnable() {
             @Override
             public void run() {
                 final Map<String, Integer> found = new HashMap<>();

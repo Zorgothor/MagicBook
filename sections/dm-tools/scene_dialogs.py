@@ -298,7 +298,7 @@ class SceneDialogsMixin:
             self.current_scene_id = None
             self._show_main()
 
-    def _open_hp_dialog(self, scene_id, index):
+    def _open_hp_dialog(self, scene_id, index, show_initiative=False):
         scene = self.manager.get_scene(scene_id)
         if scene is None:
             return
@@ -307,15 +307,19 @@ class SceneDialogsMixin:
             return
         creature = creatures[index]
         max_hp = _scene_int(creature.get("max_hp"))
-        if max_hp <= 0:
+        if max_hp <= 0 and not show_initiative:
             return
-        hp = max(0, min(_scene_int(creature.get("hp"), max_hp), max_hp))
+        hp = (max(0, min(_scene_int(creature.get("hp"), max_hp), max_hp))
+              if max_hp > 0 else 0)
+        initiative = scene_creature_initiative(creature)
+        participant_id = str(creature.get("id") or "")
         label = scene_creature_labels(creatures)[index]
 
         top = tk.Toplevel(self.root)
 
         theme.prepare_window(top)
-        top.title("Изменить здоровье")
+        top.title("Здоровье и инициатива" if show_initiative
+                  else "Изменить здоровье")
         top.configure(bg=theme.COVER_DARK)
         top.transient(self.root)
         top.resizable(False, False)
@@ -327,7 +331,8 @@ class SceneDialogsMixin:
         head_text = tk.Frame(head, bg=theme.PAGE)
         head_text.grid(row=0, column=0, sticky="w")
         theme.eyebrow(
-            head_text, "Здоровье", bg=theme.PAGE, color=theme.INK_SOFT,
+            head_text, "Здоровье и инициатива" if show_initiative
+            else "Здоровье", bg=theme.PAGE, color=theme.INK_SOFT,
         ).pack(anchor="w")
         tk.Label(
             head_text, text=label, font=theme.FONT_HEADING,
@@ -340,52 +345,107 @@ class SceneDialogsMixin:
             fg=theme.ACCENT,
         ).grid(row=0, column=1, sticky="e")
         theme.hline(page, padx=24, pady=(6, 8))
-        tk.Label(
-            page, text="Текущее здоровье: {}/{} HP".format(hp, max_hp),
-            font=theme.FONT_SMALL, bg=theme.PAGE, fg=theme.INK,
-        ).pack(anchor="w", padx=24)
-        entry = tk.Entry(
-            page, font=theme.FONT_BODY, bg=theme.PAGE_LIGHT, fg=theme.INK,
-            relief="flat", highlightthickness=1,
-            highlightbackground=theme.GOLD_DARK, highlightcolor=theme.GOLD,
-            insertbackground=theme.INK, justify="center",
-        )
-        entry.pack(fill="x", padx=24, pady=(6, 8), ipady=6)
-        entry.insert(0, "1")
-        entry.focus_set()
-        entry.select_range(0, "end")
+        if max_hp > 0:
+            tk.Label(
+                page, text="Текущее здоровье: {}/{} HP".format(hp, max_hp),
+                font=theme.FONT_SMALL, bg=theme.PAGE, fg=theme.INK,
+            ).pack(anchor="w", padx=24)
+            entry = tk.Entry(
+                page, font=theme.FONT_BODY, bg=theme.PAGE_LIGHT, fg=theme.INK,
+                relief="flat", highlightthickness=1,
+                highlightbackground=theme.GOLD_DARK, highlightcolor=theme.GOLD,
+                insertbackground=theme.INK, justify="center",
+            )
+            entry.pack(fill="x", padx=24, pady=(6, 8), ipady=6)
+            entry.insert(0, "1")
+            entry.focus_set()
+            entry.select_range(0, "end")
 
-        buttons = tk.Frame(page, bg=theme.PAGE)
-        buttons.pack(fill="x", padx=20, pady=(0, 14))
-        theme.BookButton(
-            buttons, text="Урон", icon="swords",
-            command=lambda: apply_hp("damage"),
-            font=theme.FONT_BUTTON, padx=12, pady=7,
-        ).pack(side="left", fill="x", expand=True)
-        theme.GhostButton(
-            buttons, text="Лечение", icon="heart",
-            command=lambda: apply_hp("heal"),
-            font=theme.FONT_BUTTON, padx=12, pady=7,
-        ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+            buttons = tk.Frame(page, bg=theme.PAGE)
+            buttons.pack(fill="x", padx=20, pady=(0, 14))
+            theme.BookButton(
+                buttons, text="Урон", icon="swords",
+                command=lambda: apply_hp("damage"),
+                font=theme.FONT_BUTTON, padx=12, pady=7,
+            ).pack(side="left", fill="x", expand=True)
+            theme.GhostButton(
+                buttons, text="Лечение", icon="heart",
+                command=lambda: apply_hp("heal"),
+                font=theme.FONT_BUTTON, padx=12, pady=7,
+            ).pack(side="left", fill="x", expand=True, padx=(8, 0))
 
-        def apply_hp(action):
-            raw = entry.get().strip()
-            if not raw or not raw.isascii() or not raw.isdigit():
-                entry.configure(
-                    highlightbackground=theme.ACCENT, highlightcolor=theme.ACCENT)
-                top.bell()
-                return
-            amount = int(raw)
-            current = max(0, min(_scene_int(creature.get("hp"), max_hp), max_hp))
-            if action == "damage":
-                value = max(0, current - amount)
-            else:
-                value = min(max_hp, current + amount)
-            self.manager.set_scene_creature_hp(scene_id, index, value)
-            top.grab_release()
-            theme.close_window(top)
-            if self.current_scene_id == scene_id:
-                self.open_scene(scene_id)
+            def apply_hp(action):
+                raw = entry.get().strip()
+                if not raw or not raw.isascii() or not raw.isdigit():
+                    entry.configure(
+                        highlightbackground=theme.ACCENT,
+                        highlightcolor=theme.ACCENT)
+                    top.bell()
+                    return
+                amount = int(raw)
+                current = max(0, min(_scene_int(creature.get("hp"), max_hp),
+                                     max_hp))
+                if action == "damage":
+                    value = max(0, current - amount)
+                else:
+                    value = min(max_hp, current + amount)
+                self.manager.set_scene_creature_hp(scene_id, index, value)
+                top.grab_release()
+                theme.close_window(top)
+                if self.current_scene_id == scene_id:
+                    self.open_scene(scene_id)
+        else:
+            tk.Label(
+                page, text="Здоровье не задано",
+                font=theme.FONT_SMALL, bg=theme.PAGE, fg=theme.INK_SOFT,
+            ).pack(anchor="w", padx=24, pady=(0, 8))
+
+        if show_initiative:
+            theme.hline(page, padx=24, pady=(2, 6))
+            tk.Label(
+                page, text="Инициатива (0–99)",
+                font=theme.FONT_SMALL, bg=theme.PAGE, fg=theme.INK,
+            ).pack(anchor="w", padx=24)
+            initiative_entry = tk.Entry(
+                page, font=theme.FONT_BODY, bg=theme.PAGE_LIGHT, fg=theme.INK,
+                relief="flat", highlightthickness=1,
+                highlightbackground=theme.GOLD_DARK, highlightcolor=theme.GOLD,
+                insertbackground=theme.INK, justify="center",
+            )
+            initiative_entry.pack(fill="x", padx=24, pady=(6, 8), ipady=6)
+            initiative_entry.insert(0, str(initiative))
+
+            def apply_initiative(event=None):
+                raw = initiative_entry.get().strip()
+                if not raw or not raw.isascii() or not raw.isdigit():
+                    initiative_entry.configure(
+                        highlightbackground=theme.ACCENT,
+                        highlightcolor=theme.ACCENT)
+                    top.bell()
+                    return
+                value = int(raw)
+                if value < 0 or value > 99:
+                    initiative_entry.configure(
+                        highlightbackground=theme.ACCENT,
+                        highlightcolor=theme.ACCENT)
+                    top.bell()
+                    return
+                if not participant_id:
+                    return
+                if self.manager.set_scene_creature_initiative_by_id(
+                        scene_id, participant_id, value) is not None:
+                    initiative_entry.configure(
+                        highlightbackground=theme.GOLD_DARK,
+                        highlightcolor=theme.GOLD)
+                    if self.current_scene_id == scene_id:
+                        self._refresh_scene_after_initiative(scene_id)
+
+            initiative_entry.bind("<Return>", apply_initiative)
+            theme.GhostButton(
+                page, text="Применить инициативу", icon="check",
+                command=apply_initiative,
+                font=theme.FONT_BUTTON, padx=12, pady=7,
+            ).pack(fill="x", padx=24, pady=(0, 12))
 
         top.update_idletasks()
         width = theme.scaled(top, 430)

@@ -34,6 +34,8 @@ import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -286,6 +288,16 @@ public final class BestiaryScreen extends LinearLayout {
 
         this.adapter = new CreatureAdapter();
         this.listView.setAdapter(this.adapter);
+        this.listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view,
+                                    int position, long id) {
+                if (position < 0 || position >= filtered.size()) {
+                    return;
+                }
+                activateCreature(filtered.get(position));
+            }
+        });
 
         this.statusView = Ui.italic(activity, "Проверка связи…",
                 10.5f, Ui.INK_SOFT);
@@ -404,6 +416,19 @@ public final class BestiaryScreen extends LinearLayout {
         sizeFilter.setOptions(values, labels);
     }
 
+    private void activateCreature(BestiaryApi.Creature item) {
+        if (item == null) {
+            return;
+        }
+        if (pickListener != null) {
+            PickListener listener = pickListener;
+            cancelPick();
+            listener.onPicked(item.link, item.name);
+        } else {
+            openCreature(item.name, item.link);
+        }
+    }
+
     private void applyFilters() {
         if (snapshot == null) {
             return;
@@ -434,6 +459,24 @@ public final class BestiaryScreen extends LinearLayout {
             }
             filtered.add(creature);
         }
+        final String normalizedQuery = BestiaryApi.normalizeName(searchQuery);
+        Collections.sort(filtered, new Comparator<BestiaryApi.Creature>() {
+            @Override
+            public int compare(BestiaryApi.Creature first,
+                               BestiaryApi.Creature second) {
+                int rankFirst = searchRank(first.name, normalizedQuery);
+                int rankSecond = searchRank(second.name, normalizedQuery);
+                if (rankFirst != rankSecond) {
+                    return rankFirst - rankSecond;
+                }
+                int byName = BestiaryApi.normalizeName(first.name)
+                        .compareTo(BestiaryApi.normalizeName(second.name));
+                if (byName != 0) {
+                    return byName;
+                }
+                return first.name.compareToIgnoreCase(second.name);
+            }
+        });
         adapter.notifyDataSetChanged();
         listView.setSelection(0);
         if (filtered.size() == snapshot.creatures.size()) {
@@ -445,6 +488,23 @@ public final class BestiaryScreen extends LinearLayout {
         if (filtered.isEmpty()) {
             emptyView.setText("Ничего не найдено");
         }
+    }
+
+    private static int searchRank(String name, String query) {
+        if (query == null || query.isEmpty()) {
+            return 0;
+        }
+        String normalized = BestiaryApi.normalizeName(name);
+        if (normalized.equals(query)) {
+            return 0;
+        }
+        if (normalized.startsWith(query)) {
+            return 1;
+        }
+        if (normalized.contains(query)) {
+            return 2;
+        }
+        return 3;
     }
 
     private boolean allowed(BestiaryApi.Creature creature) {
@@ -1002,9 +1062,10 @@ public final class BestiaryScreen extends LinearLayout {
                 row = new LinearLayout(activity);
                 row.setOrientation(HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setClickable(true);
+                row.setFocusable(true);
                 row.setPadding(Ui.dp(activity, 12.0f), Ui.dp(activity, 9.0f),
                         Ui.dp(activity, 10.0f), Ui.dp(activity, 9.0f));
-                row.setClickable(true);
                 TextView icon = Ui.text(activity, "", 1.0f, Color.TRANSPARENT);
                 Ui.setIcon(icon, "paw", 18.0f, Ui.GOLD_DARK);
                 icon.setGravity(Gravity.CENTER);
@@ -1054,13 +1115,7 @@ public final class BestiaryScreen extends LinearLayout {
             row.setOnClickListener(new OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    if (pickListener != null) {
-                        PickListener listener = pickListener;
-                        cancelPick();
-                        listener.onPicked(item.link, item.name);
-                    } else {
-                        openCreature(item.name, item.link);
-                    }
+                    activateCreature(item);
                 }
             });
             return row;

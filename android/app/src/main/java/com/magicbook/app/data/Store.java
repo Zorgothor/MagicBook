@@ -418,7 +418,7 @@ public class Store {
         return -1;
     }
 
-    private static String baseCreatureName(String value) {
+    public static String baseCreatureName(String value) {
         String text = value == null ? "" : value.trim();
         return NUMBER_SUFFIX.matcher(text).replaceFirst("").trim();
     }

@@ -190,6 +190,10 @@ public final class IconDrawable extends Drawable {
             line(canvas, paint, 5, 12, 19, 12);
         } else if ("minus".equals(name)) {
             line(canvas, paint, 5, 12, 19, 12);
+        } else if ("copy".equals(name)) {
+            line(canvas, paint, 9, 4.8f, 18.4f, 4.8f, 18.4f, 15.2f);
+            line(canvas, paint, 5.6f, 8.2f, 15, 8.2f, 15, 19.4f,
+                    5.6f, 19.4f, 5.6f, 8.2f);
         } else if ("trash".equals(name)) {
             line(canvas, paint, 4.8f, 7, 19.2f, 7);
             line(canvas, paint, 9.6f, 4.6f, 14.4f, 4.6f);

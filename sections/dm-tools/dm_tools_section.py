@@ -6,6 +6,7 @@ from tkinter import ttk
 import bestiary_api
 import theme
 from creature_window import CreatureWindow
+from description import creature_path
 from initiative import InitiativeMixin
 from scene_dialogs import SceneDialogsMixin
 from scene_model import *
@@ -27,6 +28,7 @@ class DmToolsSection(SceneScreenMixin, InitiativeMixin, SceneDialogsMixin, Healt
         self._initiative_scene_id = None
         self._scene_rows = {}
         self._scene_row_names = {}
+        self._scene_row_entries = {}
         self._scene_list = None
         self._scene_canvas = None
         self._initiative_panel = None
@@ -34,6 +36,7 @@ class DmToolsSection(SceneScreenMixin, InitiativeMixin, SceneDialogsMixin, Healt
         self._initiative_canvas = None
         self._initiative_blocks = {}
         self._initiative_numbers = {}
+        self._initiative_names = {}
         self._initiative_holder = None
         self._initiative_empty_label = None
         self._initiative_clear_button = None

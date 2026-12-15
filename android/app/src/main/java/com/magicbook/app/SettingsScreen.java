@@ -87,7 +87,7 @@ final class SettingsScreen {
         } catch (Exception e) {
             return;
         }
-        host.executor.execute(new Runnable() {
+        host.runBackground(new Runnable() {
             @Override
             public void run() {
                 final UpdateService.Release release = UpdateService.fetchLatest();

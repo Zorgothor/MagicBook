@@ -137,6 +137,12 @@ def _draw_trash(draw, c, w):
     _line(draw, [(13.8, 10.2), (13.4, 16.4)], c, w * 0.72)
 
 
+def _draw_copy(draw, c, w):
+    _poly(draw, [(9.0, 4.5), (18.5, 4.5), (18.5, 15.0)], c, w)
+    _poly(draw, [(5.5, 8.0), (15.0, 8.0), (15.0, 19.5),
+                 (5.5, 19.5), (5.5, 8.0)], c, w)
+
+
 def _draw_pencil(draw, c, w):
     _poly(draw, [(5.0, 19.0), (6.2, 14.6), (15.8, 5.0), (19.0, 8.2),
                  (9.4, 17.8)], c, w)
@@ -253,6 +259,7 @@ ICONS = {
     "plus": _draw_plus,
     "minus": _draw_minus,
     "trash": _draw_trash,
+    "copy": _draw_copy,
     "pencil": _draw_pencil,
     "close": _draw_close,
     "back": _draw_back,
