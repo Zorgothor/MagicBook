@@ -1,0 +1,241 @@
+{
+  "version": 2,
+  "characters": [
+    {
+      "id": "97e8f55afb5d4eae898a2b7aa2826ffb",
+      "name": "Гэндальф",
+      "spells": [
+        {
+          "id": 3,
+          "name": "Огненный шар",
+          "level": 3,
+          "is_curse": false,
+          "link": "/spells/205-fireball/"
+        },
+        {
+          "id": 0,
+          "name": "Свет",
+          "level": 0,
+          "is_curse": false,
+          "link": "/spells/307-light/"
+        }
+      ],
+      "items": []
+    },
+    {
+      "id": "156e6489db2f4d92980a251d74501c13",
+      "name": "Арагорн",
+      "spells": [
+        {
+          "id": 0,
+          "name": "Свет",
+          "level": 0,
+          "is_curse": false,
+          "link": "/spells/307-light/"
+        }
+      ],
+      "items": [
+        {
+          "id": "1ef7715e144f4377ba31013118aa98fc",
+          "item_id": "2337",
+          "character_id": "156e6489db2f4d92980a251d74501c13",
+          "number": 1,
+          "charges_enabled": true,
+          "charges_manual": false,
+          "charges_current": 3,
+          "charges_max": 7,
+          "charges_max_manual": false,
+          "rarity": ""
+        },
+        {
+          "id": "4db49a64995547888497446da915182a",
+          "item_id": "2337",
+          "character_id": "156e6489db2f4d92980a251d74501c13",
+          "number": 2,
+          "charges_enabled": true,
+          "charges_manual": false,
+          "charges_current": 5,
+          "charges_max": 10,
+          "charges_max_manual": true,
+          "rarity": ""
+        }
+      ]
+    }
+  ],
+  "descriptions": {
+    "/spells/205-fireball/": {
+      "blocks": [
+        {
+          "type": "head",
+          "runs": [
+            {
+              "text": "3 уровень, воплощение"
+            }
+          ]
+        },
+        {
+          "type": "param",
+          "label": [
+            {
+              "text": "Время накладывания:",
+              "bold": true
+            }
+          ],
+          "value": [
+            {
+              "text": "1 действие"
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "runs": [
+            {
+              "text": "Яркий луч. Урон 8к6 огнём."
+            }
+          ]
+        },
+        {
+          "type": "table",
+          "header": true,
+          "rows": [
+            [
+              "Уровень",
+              "Кубы"
+            ],
+            [
+              "3",
+              "8к6"
+            ]
+          ]
+        }
+      ]
+    },
+    "/spells/307-light/": {
+      "blocks": [
+        {
+          "type": "head",
+          "runs": [
+            {
+              "text": "Заговор, воплощение"
+            }
+          ]
+        },
+        {
+          "type": "p",
+          "runs": [
+            {
+              "text": "Предмет светится ярким светом."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "creatures": {
+    "/bestiary/70-manes/": {
+      "name": "Манес",
+      "link": "/bestiary/70-manes/",
+      "blocks": {
+        "blocks": [
+          {
+            "type": "param",
+            "label": [
+              {
+                "text": "Хиты:",
+                "bold": true
+              }
+            ],
+            "value": [
+              {
+                "text": "9 (2к8)"
+              }
+            ]
+          },
+          {
+            "type": "table",
+            "header": true,
+            "rows": [
+              [
+                "Сил",
+                "Лов"
+              ],
+              [
+                "10 (+0)",
+                "9 (-1)"
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "magic_items": {
+    "2337": {
+      "name": "Абракадабрус",
+      "link": "/items/2337-abracadabrus/",
+      "types": [
+        "Чудесный предмет"
+      ],
+      "rarities": [
+        "Редкий"
+      ],
+      "attunements": [],
+      "charges_detected": true,
+      "charges_max": 7,
+      "blocks": {
+        "blocks": [
+          {
+            "type": "p",
+            "runs": [
+              {
+                "text": "Палочка имеет 7 зарядов и восстанавливает 1к6+1."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "scenes": [
+    {
+      "id": "98bc3055a59847538ace682a3be59273",
+      "name": "Схватка у моста",
+      "creatures": [
+        {
+          "id": "1931730ec5ac4d82882b9a0a0e5c84da",
+          "type": "creature",
+          "link": "/bestiary/70-manes/",
+          "name": "Манес",
+          "hp": -1,
+          "max_hp": -1,
+          "dead": false,
+          "initiative": 20,
+          "number": 2
+        },
+        {
+          "id": "8738f9083f294e239a90c99a082ba6e4",
+          "type": "player",
+          "link": "",
+          "name": "Арагорн",
+          "hp": 5,
+          "max_hp": 45,
+          "dead": false,
+          "initiative": 15,
+          "number": 0
+        },
+        {
+          "id": "4b4832a298184c0989c5c70a925dae03",
+          "type": "creature",
+          "link": "/bestiary/70-manes/",
+          "name": "Манес",
+          "hp": -1,
+          "max_hp": -1,
+          "dead": false,
+          "initiative": 0,
+          "number": 1
+        }
+      ]
+    }
+  ]
+}

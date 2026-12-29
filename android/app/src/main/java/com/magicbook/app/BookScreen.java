@@ -659,8 +659,8 @@ final class BookScreen {
         LinearLayout meta = new LinearLayout(host);
         meta.setOrientation(LinearLayout.HORIZONTAL);
         meta.setGravity(Gravity.CENTER_VERTICAL);
-        column.addView(meta, Ui.margins(host, -1, -2,
-                12.0f, 0.0f, 12.0f, 2.0f));
+        filterPanel.addView(meta, Ui.margins(host, -1, -2,
+                0.0f, 6.0f, 0.0f, 0.0f));
         View spacer = new View(host);
         meta.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1.0f));
         TextView reset = Ui.button(host, "Сбросить", false, true, "close");

@@ -1,0 +1,10 @@
+# Cloudflare Worker — CORS-прокси для dnd.su (см. worker/src/index.js).
+
+name = "magicbook-dnd-proxy"
+main = "src/index.js"
+compatibility_date = "2024-01-01"
+
+# Разрешённый origin опубликованного MagicBook (GitHub Pages).
+# Не секрет — это публичный адрес сайта. При смене домена измените значение.
+[vars]
+ALLOWED_ORIGIN = "https://zorgothor.github.io"

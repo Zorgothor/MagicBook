@@ -239,7 +239,8 @@ public final class BestiaryScreen extends LinearLayout {
         LinearLayout meta = new LinearLayout(activity);
         meta.setOrientation(HORIZONTAL);
         meta.setGravity(Gravity.CENTER_VERTICAL);
-        addView(meta, Ui.margins(activity, -1, -2, 0.0f, 4.0f, 0.0f, 2.0f));
+        this.filterPanel.addView(meta, Ui.margins(activity, -1, -2,
+                0.0f, 6.0f, 0.0f, 0.0f));
         View spacer = new View(activity);
         meta.addView(spacer, new LayoutParams(0, 1, 1.0f));
         TextView reset = Ui.button(activity, "Сбросить", false, true,

@@ -1,0 +1,118 @@
+import type { Page } from "@playwright/test";
+
+/** Очищает IndexedDB (изоляция между тестами). */
+export async function clearData(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const request = indexedDB.deleteDatabase("magicbook");
+        request.onsuccess = () => resolve();
+        request.onerror = () => resolve();
+        request.onblocked = () => resolve();
+      }),
+  );
+  await page.reload();
+}
+
+export async function openApp(page: Page): Promise<void> {
+  await page.goto("/");
+}
+
+/** Переключает раздел через гамбургер-меню. */
+export async function navigateTo(page: Page, label: string): Promise<void> {
+  await page.locator('[aria-label="Разделы"]').click();
+  await page.locator(".nav-chip").getByText(label, { exact: true }).click();
+}
+
+// ---------- Мок каталога dnd.su ----------
+
+const SPELLS_LIST = `<script>window.LIST = {"cards":[` +
+  `{"title":"Огненный шар","level":"3","link":"/spells/205-fireball/","item_prefix":1},` +
+  `{"title":"Свет","level":"Заговор","link":"/spells/307-light/","item_prefix":0}` +
+  `]}</script>`;
+
+const FIREBALL_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
+  `<ul class="params">` +
+  `<li><strong>Уровень:</strong> 3 уровень</li>` +
+  `<li><strong>Школа:</strong> Воплощение</li>` +
+  `</ul>` +
+  `<div itemprop="description">` +
+  `<p>Яркий луч устремляется к цели. Урон 8к6 огнём.</p>` +
+  `</div>` +
+  `</div><div class="card__footer"></div>`;
+
+const LIGHT_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
+  `<div itemprop="description"><p>Предмет светится ярким светом.</p></div>` +
+  `</div><div class="card__footer"></div>`;
+
+const BESTIARY_PAGE = `<form>` +
+  `<select name="size" data-list='[{"list":[{"value":"M","title":"Средний"}]}]'></select>` +
+  `<select name="type" data-list='[{"list":[{"value":"F","title":"Исчадие"}]}]'></select>` +
+  `<select name="danger" data-list='[{"list":[{"value":"1","title":"1/4"}]}]'></select>` +
+  `</form>`;
+
+const BESTIARY_LIST = `<div class='col list-item__beast' data-id='70' data-letter='м'>` +
+  `<div class='list-item-title'>Манес</div>` +
+  `<a href='/bestiary/70-manes/'>Манес</a>` +
+  `<div class='list-mark__danger'>[<span>1/4</span>]</div>` +
+  `</div>` +
+  `<script>window.filterItems = {"70":{"size":["M"],"type":["F"]}}</script>`;
+
+const MANES_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
+  `<ul class="params">` +
+  `<li class='size-type-alignment'>Маленькое исчадие, хаотично-злое</li>` +
+  `<li class='abilities'>` +
+  `<div class='stat' title='Сила'><div>Сил</div><div>10 (<strong>+0</strong>)</div></div>` +
+  `<div class='stat' title='Ловкость'><div>Лов</div><div>9 (<strong>-1</strong>)</div></div>` +
+  `</li>` +
+  `<li><strong>Хиты:</strong> 9 (2к8)</li>` +
+  `<li class='subsection'><div><p>Демон Манес атакует когтями.</p></div></li>` +
+  `</ul>` +
+  `</div><div class="card__footer"></div>`;
+
+const ITEMS_PAGE = `<form>` +
+  `<select name="type" data-list='[{"list":[{"value":"W","title":"Чудесный предмет"}]}]'></select>` +
+  `<select name="quality" data-list='[{"list":[{"value":"R","title":"Редкий"}]}]'></select>` +
+  `<select name="attunement" data-list='[]'></select>` +
+  `</form>`;
+
+const ITEMS_LIST = `<div class='col list-item__spell for_filter' data-id='2337' data-letter='а'>` +
+  `<div class='list-item-title'>Абракадабрус</div>` +
+  `<a href='/items/2337-abracadabrus/'>Абракадабрус</a>` +
+  `</div>` +
+  `<script>window.filterItems = {"2337":{"type":["W"],"quality":["R"],"attunement":[]}}</script>`;
+
+const ITEM_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
+  `<div itemprop="description">` +
+  `<p>Чудесный предмет. Палочка имеет 7 зарядов.</p>` +
+  `</div>` +
+  `</div><div class="card__footer"></div>`;
+
+/** Перехватывает запросы к dnd.su и возвращает фиктивный каталог. */
+export async function mockDnd(page: Page): Promise<void> {
+  await page.route(/https?:\/\/(dnd\.su|5e14\.dnd\.su)\/.*/, (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    let body = "";
+
+    if (path === "/piece/spells/index-list/") body = SPELLS_LIST;
+    else if (path === "/spells/205-fireball/") body = FIREBALL_PAGE;
+    else if (path === "/spells/307-light/") body = LIGHT_PAGE;
+    else if (path === "/bestiary/") body = BESTIARY_PAGE;
+    else if (path === "/piece/bestiary/index-list/") body = BESTIARY_LIST;
+    else if (path === "/bestiary/70-manes/") body = MANES_PAGE;
+    else if (path === "/items/") body = ITEMS_PAGE;
+    else if (path === "/piece/items/index-list/") body = ITEMS_LIST;
+    else if (path === "/items/2337-abracadabrus/") body = ITEM_PAGE;
+
+    if (!body) {
+      return route.fulfill({ status: 404, body: "not found" });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "text/html; charset=UTF-8",
+      body,
+    });
+  });
+}
