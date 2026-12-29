@@ -9,10 +9,10 @@ import {
 import { h } from "./dom";
 
 export interface LinkHandlers {
-  onCreature?: (path: string) => void;
-  onSpell?: (path: string) => void;
-  onItem?: (id: string) => void;
-  onBestiary?: (href: string) => void;
+  onCreature?: (path: string, name?: string) => void;
+  onSpell?: (path: string, name?: string) => void;
+  onItem?: (id: string, name?: string) => void;
+  onBestiary?: (href: string, name?: string) => void;
 }
 
 export function renderBlocks(
@@ -75,7 +75,7 @@ function renderRun(run: Run, handlers: LinkHandlers): Node[] {
     return [renderDice(run)];
   }
 
-  let handler: ((value: string) => void) | undefined;
+  let handler: ((value: string, name?: string) => void) | undefined;
   let value = "";
   if (run.creature && handlers.onCreature) {
     handler = handlers.onCreature;
@@ -101,7 +101,8 @@ function renderRun(run: Run, handlers: LinkHandlers): Node[] {
     link.append(styled);
     link.addEventListener("click", (event) => {
       event.preventDefault();
-      handler(value);
+      event.stopPropagation();
+      handler(value, run.text.trim());
     });
     return [link];
   }

@@ -187,6 +187,36 @@ describe("blocksFromHtml", () => {
       expect(creatureRun?.creature).toBe("/bestiary/70-manes/");
     }
   });
+
+  it("распознаёт ссылки на заклинания, предметы и фильтр бестиария", () => {
+    const html =
+      '<div itemprop="description">' +
+      '<p>См. <a href="/spells/205-fireball/">Огненный шар</a>, ' +
+      '<a href="/items/2337-abracadabrus/">Абракадабрус</a> и ' +
+      '<a href="/bestiary/?type=31&amp;danger=18">фильтр</a>.</p>' +
+      "</div>";
+    const blocks = blocksFromHtml(html);
+    const paragraph = blocks.find((b) => b.type === "p");
+    expect(paragraph).toBeTruthy();
+    if (paragraph && paragraph.type === "p") {
+      expect(paragraph.runs.find((r) => r.spell)?.spell).toBe(
+        "/spells/205-fireball/",
+      );
+      expect(paragraph.runs.find((r) => r.item)?.item).toBe(
+        "/items/2337-abracadabrus/",
+      );
+      expect(paragraph.runs.find((r) => r.bestiary)?.bestiary).toBe(
+        "/bestiary/?type=31&danger=18",
+      );
+    }
+    const sanitized = sanitizeBlocks(blocks);
+    const sanitizedParagraph = sanitized.find((b) => b.type === "p");
+    if (sanitizedParagraph && sanitizedParagraph.type === "p") {
+      expect(sanitizedParagraph.runs.find((r) => r.bestiary)?.bestiary).toContain(
+        "danger=18",
+      );
+    }
+  });
 });
 
 describe("blocksFromCreatureHtml", () => {

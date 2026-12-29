@@ -7,7 +7,7 @@ const ARTICLE_RE = new RegExp(
     '<div class="card__footer">',
   "s",
 );
-const FILTER_ITEMS_RE = /window\.filterItems\s*=\s*(\{.*?\})\s*;/s;
+const FILTER_ITEMS_RE = /window\.filterItems\s*=\s*(\{.*?\})\s*;?\s*(?:<\/script>|$)/s;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -19,7 +19,7 @@ export function parseOptionsMap(
   name: string,
 ): { byCode: Record<string, string>; order: string[] } {
   const match = new RegExp(
-    `name="${escapeRegExp(name)}"[^>]*data-list="([^"]+)"`,
+    `name=["']${escapeRegExp(name)}["'][^>]*data-list=(["'])(.*?)\\1`,
     "s",
   ).exec(page);
   if (!match) {
@@ -27,7 +27,7 @@ export function parseOptionsMap(
   }
   let groups: unknown;
   try {
-    groups = JSON.parse(unescape(match[1]));
+    groups = JSON.parse(unescape(match[2]));
   } catch {
     return { byCode: {}, order: [] };
   }

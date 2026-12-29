@@ -27,7 +27,8 @@ test("локальные данные доступны без сети, новы
   await page.locator(".modal").getByRole("button", { name: "Добавить" }).click();
   await page.getByRole("button", { name: "Заклинание" }).click();
   await page.locator(".modal").getByRole("button", { name: "Свет · заговор" }).click();
-  await expect(page.getByText("Свет · заговор")).toBeVisible();
+  await page.locator(".modal").getByRole("button", { name: "Добавить в книгу" }).click();
+  await expect(page.locator(".content").getByRole("button", { name: "Свет · заговор" })).toBeVisible();
   await page.locator(".content").getByRole("button", { name: "Назад" }).click();
 
   // Отключаем сеть и снимаем мок каталога.

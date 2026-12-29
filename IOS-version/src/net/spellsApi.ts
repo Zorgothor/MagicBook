@@ -65,6 +65,69 @@ export async function fetchSpells(timeout = 20): Promise<[boolean, Spell[]]> {
   return [true, spells];
 }
 
+let spellsCache: Spell[] | null = null;
+let spellsLoading: Promise<[boolean, Spell[]]> | null = null;
+
+export function cachedSpells(): Spell[] | null {
+  return spellsCache;
+}
+
+/** Единая точка доступа к каталогу заклинаний (аналог host.catalog в Android). */
+export async function getSpellsCatalog(
+  force = false,
+  timeout = 20,
+): Promise<[boolean, Spell[]]> {
+  if (spellsCache !== null && !force) {
+    return [true, spellsCache];
+  }
+  if (!force && spellsLoading !== null) {
+    return spellsLoading;
+  }
+  const loading = fetchSpells(timeout).then(([ok, spells]) => {
+    if (ok && spells.length) {
+      spellsCache = spells;
+      return [true, spells] as [boolean, Spell[]];
+    }
+    if (spellsCache !== null) {
+      return [false, spellsCache] as [boolean, Spell[]];
+    }
+    return [false, spells] as [boolean, Spell[]];
+  });
+  spellsLoading = loading;
+  try {
+    return await loading;
+  } finally {
+    if (spellsLoading === loading) spellsLoading = null;
+  }
+}
+
+export function findSpellByLinkOrName(
+  link: string,
+  name = "",
+): Spell | null {
+  const list = spellsCache ?? [];
+  const normalizedLink = String(link ?? "").trim();
+  const normalizedName = String(name ?? "").trim().toLowerCase();
+  for (const spell of list) {
+    if (normalizedLink && spell.link.trim() === normalizedLink) return spell;
+    if (normalizedName && spell.name.trim().toLowerCase() === normalizedName) {
+      return spell;
+    }
+  }
+  return null;
+}
+
+export function linkForSpellName(name: string): string {
+  const normalized = String(name ?? "").trim().toLowerCase();
+  if (!normalized) return "";
+  for (const spell of spellsCache ?? []) {
+    if (spell.name.trim().toLowerCase() === normalized) {
+      return spell.link.trim();
+    }
+  }
+  return "";
+}
+
 /** Загружает страницу заклинания и возвращает (успешно, блоки описания). */
 export async function fetchSpellDescription(
   link: string,

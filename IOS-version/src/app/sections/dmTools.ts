@@ -10,17 +10,49 @@ import {
 } from "../../core/sceneModel";
 import { creatureHitPoints, creaturePath } from "../../core/description";
 import { fetchCreature } from "../../net/spellsApi";
-import { getBestiary } from "../../net/bestiaryApi";
-import { matchesName } from "../../core/textSearch";
 import { h, eyebrow, sectionTitle } from "../../ui/dom";
 import { icon } from "../../ui/icons";
 import { confirmModal, openModal, promptModal } from "../../ui/modal";
-import { renderBlocks } from "../../ui/render";
 
 let selectedScene: string | null = null;
 let scenesOpened = false;
 let initiativeOpen = false;
 const creatureHpCache = new Map<string, number>();
+
+export interface DmToolsStateSnapshot {
+  selectedScene: string | null;
+  scenesOpened: boolean;
+  initiativeOpen: boolean;
+}
+
+export function captureDmToolsState(): DmToolsStateSnapshot {
+  return { selectedScene, scenesOpened, initiativeOpen };
+}
+
+export function restoreDmToolsState(
+  state: DmToolsStateSnapshot | null | undefined,
+): void {
+  if (!state) return;
+  selectedScene = state.selectedScene;
+  scenesOpened = state.scenesOpened;
+  initiativeOpen = state.initiativeOpen;
+}
+
+export function openDmScene(app: App, sceneId: string): void {
+  selectedScene = sceneId;
+  scenesOpened = true;
+  initiativeOpen = false;
+  app.show("dm-tools");
+}
+
+export function dmToolsHandleBack(app: App): boolean {
+  if (selectedScene) {
+    selectedScene = null;
+    app.refresh();
+    return true;
+  }
+  return false;
+}
 
 // ---------- Заполнение HP существ ----------
 
@@ -150,6 +182,22 @@ function renderTools(app: App): HTMLElement {
       style: { margin: "8px 2px 10px" },
     }),
   );
+  const tip = h("div", { class: "card", style: { flexDirection: "column", alignItems: "stretch", gap: "4px" } });
+  tip.append(
+    h("p", { class: "eyebrow", textContent: "Подсказка Мастера" }),
+    h("div", { class: "card__title", textContent: "Всё под рукой" }),
+  );
+  for (const [ic, label] of [
+    ["map", "Сцены и участники"],
+    ["users", "Игроки и их здоровье"],
+    ["dot", "Порядок инициативы"],
+    ["shield", "Урон и лечение"],
+  ] as const) {
+    const row = h("div", { class: "row" });
+    row.append(icon(ic, 16), h("span", { class: "small", textContent: label }));
+    tip.append(row);
+  }
+  root.append(tip);
   return root;
 }
 
@@ -313,7 +361,10 @@ function renderScene(app: App, sceneId: string): HTMLElement {
   const addRow = h("div", { class: "row", style: { marginTop: "5px" } });
   const addCreature = h("button", { class: "btn btn--sm", textContent: "Добавить существо" });
   addCreature.style.flex = "1";
-  addCreature.addEventListener("click", () => void addCreatureToScene(app, sceneId));
+  addCreature.addEventListener("click", () => {
+    app.pendingScene = sceneId;
+    app.show("bestiary");
+  });
   const addPlayer = h("button", { class: "btn btn--secondary btn--sm", textContent: "Добавить игрока" });
   addPlayer.style.flex = "1";
   addPlayer.addEventListener("click", () => void promptAddPlayer(app, sceneId));
@@ -393,7 +444,9 @@ function participantRow(
   name.style.border = "0";
   name.style.textAlign = "left";
   if (!player) {
-    name.addEventListener("click", () => openCreatureCard(app, creature.link));
+    name.addEventListener("click", () =>
+      app.openCard({ kind: "creature", path: creature.link, name: creature.name }),
+    );
   }
 
   let playerIcon: HTMLElement | null = null;
@@ -476,7 +529,7 @@ function buildInitiativePanel(app: App, scene: Scene): HTMLElement {
         h("div", { class: "initiative-block__name", textContent: creatureLabel(creature) }),
         h("div", { class: "initiative-block__hp", textContent: sceneCreatureHpText(creature) }),
       );
-      block.addEventListener("click", () => showHpDialog(app, scene.id, creature));
+      block.addEventListener("click", () => showHpDialog(app, scene.id, creature, true));
       blocks.append(block);
     });
     panel.append(blocks);
@@ -498,84 +551,158 @@ function buildInitiativePanel(app: App, scene: Scene): HTMLElement {
   return panel;
 }
 
-function showHpDialog(app: App, sceneId: string, creature: SceneCreature): void {
-  const modal = openModal(creatureLabel(creature));
+function showHpDialog(
+  app: App,
+  sceneId: string,
+  creature: SceneCreature,
+  includeInitiative = false,
+): void {
+  const modal = openModal(
+    includeInitiative ? "Здоровье и инициатива" : "Изменить здоровье",
+  );
   const body = modal.body;
-
   const scene = app.store.getScene(sceneId);
   const index = scene?.creatures.findIndex((c) => c.id === creature.id) ?? -1;
+  const maxHp = scene?.creatures[index]?.max_hp ?? -1;
+  const hp = maxHp > 0
+    ? Math.max(0, Math.min(scene?.creatures[index]?.hp ?? 0, maxHp))
+    : 0;
+  const errorText = h("p", { class: "error-text", style: { minHeight: "1em" } });
 
-  const hpText = h("span", { class: "title title--md" });
-  const update = (): void => {
-    hpText.textContent = sceneCreatureHpText(creature);
-  };
-
-  const row = h("div", { class: "row", style: { justifyContent: "center" } });
-  const heal = h("button", { class: "btn btn--secondary btn--sm", textContent: "+1" });
-  const damage = h("button", { class: "btn btn--sm", textContent: "−1" });
-  heal.addEventListener("click", () => {
-    if (index >= 0) app.store.setSceneCreatureHp(sceneId, index, creature.hp + 1);
-    update();
-  });
-  damage.addEventListener("click", () => {
-    if (index >= 0) app.store.setSceneCreatureHp(sceneId, index, creature.hp - 1);
-    update();
-  });
-  row.append(heal, hpText, damage);
-  body.append(row);
-  update();
-
-  const initBtn = h("button", { class: "btn btn--secondary btn--block", textContent: "Инициатива" });
-  initBtn.addEventListener("click", async () => {
-    const value = await promptModal("Инициатива (0–99)", { initial: String(creature.initiative) });
-    if (value !== null) {
-      app.store.setSceneCreatureInitiativeById(sceneId, creature.id, parseInt(value, 10) || 0);
-      modal.close();
+  if (maxHp > 0) {
+    body.append(
+      h("p", {
+        class: "muted",
+        textContent: `Текущее здоровье: ${hp}/${maxHp} HP`,
+      }),
+    );
+    const hpInput = h("input", {
+      class: "input",
+      type: "text",
+      inputMode: "numeric",
+      placeholder: "Количество HP",
+      "aria-label": "Количество HP",
+    });
+    const actions = h("div", { class: "row" });
+    const damage = h("button", {
+      class: "btn btn--sm",
+      textContent: "Урон",
+      style: { flex: "1" },
+    });
+    const heal = h("button", {
+      class: "btn btn--secondary btn--sm",
+      textContent: "Лечение",
+      style: { flex: "1" },
+    });
+    const apply = (isHeal: boolean): void => {
+      const raw = hpInput.value.trim();
+      if (!/^\d+$/.test(raw)) {
+        errorText.textContent = "Введите целое число";
+        return;
+      }
+      const amount = parseInt(raw, 10);
+      const current = scene?.creatures[index];
+      if (!current || index < 0) {
+        modal.close("user");
+        return;
+      }
+      const next = isHeal
+        ? Math.min(maxHp, current.hp + amount)
+        : Math.max(0, current.hp - amount);
+      app.store.setSceneCreatureHp(sceneId, index, next);
+      modal.close("programmatic");
       app.refresh();
-    }
-  });
-  body.append(h("div", { style: { height: "8px" } }), initBtn);
-}
-
-async function promptAddPlayer(app: App, sceneId: string): Promise<void> {
-  const name = await promptModal("Добавить игрока", { placeholder: "Имя игрока" });
-  if (!name) return;
-  const hp = await promptModal("Максимальное HP", { placeholder: "10", initial: "10", submitLabel: "Добавить" });
-  if (hp === null) return;
-  app.store.addScenePlayer(sceneId, name, parseInt(hp, 10) || 0);
-  app.refresh();
-}
-
-async function addCreatureToScene(app: App, sceneId: string): Promise<void> {
-  const modal = openModal("Добавить существо");
-  const search = h("input", { class: "input", type: "search", placeholder: "Поиск…" });
-  const list = h("div", { class: "list", style: { marginTop: "8px" } });
-  modal.body.append(search, list);
-
-  const [ok, bestiary] = await getBestiary();
-  if (!ok || !bestiary) {
-    list.append(h("p", { class: "error-text", textContent: "Не удалось загрузить каталог." }));
-    return;
+    };
+    damage.addEventListener("click", () => apply(false));
+    heal.addEventListener("click", () => apply(true));
+    actions.append(damage, heal);
+    body.append(hpInput, actions);
+  } else {
+    body.append(
+      h("p", { class: "muted", textContent: "Здоровье ещё загружается" }),
+    );
+    void ensureSceneHealth(app, sceneId);
   }
-  const render = (query: string): void => {
-    const found = bestiary.creatures.filter((c) => matchesName(c.name, query)).slice(0, 50);
-    list.replaceChildren();
-    for (const creature of found) {
-      const card = h("button", { class: "card" });
-      const main = h("div", { class: "card__main" });
-      main.append(h("div", { class: "card__title", textContent: creature.name }));
-      card.append(main);
-      card.addEventListener("click", () => {
-        modal.close();
-        void addCreatureToSceneWithHealth(app, sceneId, creature.link, creature.name, () => {
-          app.refresh();
-        });
-      });
-      list.append(card);
+
+  if (includeInitiative) {
+    body.append(
+      h("div", { class: "divider" }),
+      h("p", { class: "eyebrow", textContent: "Инициатива (0–99)" }),
+    );
+    const initInput = h("input", {
+      class: "input",
+      type: "text",
+      inputMode: "numeric",
+      "aria-label": "Инициатива",
+    });
+    initInput.value = String(
+      Math.max(0, Math.min(99, creature.initiative)),
+    );
+    const applyInit = h("button", {
+      class: "btn btn--secondary btn--block",
+      textContent: "Применить инициативу",
+    });
+    applyInit.addEventListener("click", () => {
+      const raw = initInput.value.trim();
+      if (!/^\d+$/.test(raw)) {
+        errorText.textContent = "Введите число от 0 до 99";
+        return;
+      }
+      const value = parseInt(raw, 10);
+      if (value < 0 || value > 99) {
+        errorText.textContent = "Введите число от 0 до 99";
+        return;
+      }
+      app.store.setSceneCreatureInitiativeById(sceneId, creature.id, value);
+      modal.close("programmatic");
+      app.refresh();
+    });
+    body.append(initInput, applyInit);
+  }
+  body.append(errorText);
+}
+
+function promptAddPlayer(app: App, sceneId: string): void {
+  const modal = openModal("Добавить игрока");
+  const nameInput = h("input", {
+    class: "input",
+    type: "text",
+    placeholder: "Имя игрока",
+    "aria-label": "Имя игрока",
+  });
+  const hpInput = h("input", {
+    class: "input",
+    type: "text",
+    inputMode: "numeric",
+    "aria-label": "Максимальное HP",
+  });
+  hpInput.value = "10";
+  const errorText = h("p", { class: "error-text", style: { minHeight: "1em" } });
+  modal.body.append(
+    h("p", { class: "eyebrow", textContent: "Новый участник" }),
+    h("p", { class: "small muted", textContent: "Имя игрока" }),
+    nameInput,
+    h("p", { class: "small muted", textContent: "Максимальное HP" }),
+    hpInput,
+    errorText,
+  );
+  const addButton = h("button", { class: "btn btn--block", textContent: "Добавить" });
+  addButton.addEventListener("click", () => {
+    const name = nameInput.value.trim();
+    const rawHp = hpInput.value.trim();
+    if (!name) {
+      errorText.textContent = "Введите имя игрока";
+      return;
     }
-  };
-  search.addEventListener("input", () => render(search.value));
-  render("");
+    if (!/^\d+$/.test(rawHp) || parseInt(rawHp, 10) <= 0) {
+      errorText.textContent = "Введите положительное целое HP";
+      return;
+    }
+    app.store.addScenePlayer(sceneId, name, parseInt(rawHp, 10));
+    modal.close("programmatic");
+    app.refresh();
+  });
+  modal.body.append(addButton);
 }
 
 export function showSceneChooser(app: App, link: string, name: string): void {
@@ -596,7 +723,9 @@ export function showSceneChooser(app: App, link: string, name: string): void {
       });
       btn.addEventListener("click", () => {
         modal.close();
-        void addCreatureToSceneWithHealth(app, scene.id, link, name);
+        void addCreatureToSceneWithHealth(app, scene.id, link, name, () => {
+          app.showToast(`Добавлено в сцену «${scene.name}»`);
+        });
       });
       modal.body.append(btn);
     }
@@ -609,41 +738,10 @@ export function showSceneChooser(app: App, link: string, name: string): void {
       selectedScene = scene.id;
       initiativeOpen = false;
       app.show("dm-tools");
+      app.showToast("Сцена создана, существо добавлено");
     });
   });
   modal.body.append(h("div", { style: { height: "8px" } }), createBtn);
 }
 
-function openCreatureCard(app: App, path: string): void {
-  const modal = openModal("Существо");
-  modal.body.append(h("p", { class: "muted", textContent: "Загрузка…" }));
-  void (async () => {
-    const cached = app.store.getCreature(path);
-    let blocks = cached?.blocks ?? [];
-    if (!blocks.length) {
-      const [ok, result] = await fetchCreature(path);
-      if (ok && result) {
-        blocks = result.blocks;
-        app.store.setCreature(path, result.name, result.blocks);
-        await app.store.save();
-      }
-    }
-    modal.body.replaceChildren();
-    if (blocks.length) {
-      modal.body.append(
-        renderBlocks(blocks, {
-          onCreature: (p) => {
-            modal.close();
-            app.openCreature(p);
-          },
-          onItem: (id) => {
-            modal.close();
-            app.openItem(id);
-          },
-        }),
-      );
-    } else {
-      modal.body.append(h("p", { class: "empty", textContent: "Не удалось загрузить существо." }));
-    }
-  })();
-}
+

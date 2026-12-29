@@ -503,7 +503,7 @@ export class Store {
       };
     }
     const title = String(name ?? "").trim();
-    if (title) record.name = title;
+    if (title && !String(record.name ?? "").trim()) record.name = title;
     if (!String(record.name ?? "").trim()) record.name = key;
     const normalizedLink = itemPath(link) || String(link ?? "").trim();
     if (normalizedLink) record.link = normalizedLink;

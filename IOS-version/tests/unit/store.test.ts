@@ -280,4 +280,83 @@ describe("Store (порт characters.py)", () => {
     const stored = blocksFromStored(data.descriptions[LINK]);
     expect(stored).toHaveLength(BLOCKS.length);
   });
+
+  it("переключает наличие зарядов и сохраняет состояние после перезагрузки", () => {
+    const store = new Store();
+    store.createCharacter("Герой");
+    const instance = store.addCharacterItem(
+      "Герой",
+      "999921",
+      "Обычное кольцо",
+      "/items/999921-ring/",
+      ["Кольцо"],
+      ["Обычный"],
+      [],
+      [{ type: "p", runs: [{ text: "Простое кольцо без зарядов." }] }],
+    );
+    expect(instance).not.toBeNull();
+    if (!instance) return;
+    expect(instance.chargesEnabled).toBe(false);
+    expect(instance.chargesMax).toBe(0);
+
+    store.setCharacterItemChargesEnabled("Герой", instance.id, true);
+    expect(instance.chargesEnabled).toBe(true);
+    expect(instance.chargesManual).toBe(true);
+    expect(instance.chargesCurrent).toBe(0);
+    expect(instance.chargesMax).toBe(0);
+
+    const reloaded = new Store();
+    reloaded.deserialize(store.serialize());
+    const loaded = reloaded.getCharacterItems("Герой")[0];
+    expect(loaded.chargesEnabled).toBe(true);
+    expect(loaded.chargesManual).toBe(true);
+    expect(reloaded.characterItemChargesText(loaded)).toBe("0");
+
+    reloaded.setCharacterItemChargesEnabled("Герой", loaded.id, false);
+    expect(reloaded.getCharacterItem("Герой", loaded.id)?.chargesEnabled).toBe(false);
+    expect(reloaded.characterItemChargesText(loaded)).toBe("");
+
+    const again = new Store();
+    again.deserialize(reloaded.serialize());
+    const reloadedAgain = again.getCharacterItems("Герой")[0];
+    expect(reloadedAgain.chargesEnabled).toBe(false);
+    expect(reloadedAgain.chargesManual).toBe(true);
+  });
+
+  it("сохраняет ручной максимум и текущее количество зарядов, в том числе без максимума", () => {
+    const store = new Store();
+    store.createCharacter("Герой");
+    const instance = store.addCharacterItem(
+      "Герой",
+      "999920",
+      "Волшебная палочка",
+      "/items/999920-wand/",
+      ["Палочка"],
+      ["Необычный"],
+      [],
+      [{ type: "p", runs: [{ text: "У этого предмета 7 зарядов." }] }],
+    );
+    expect(instance).not.toBeNull();
+    if (!instance) return;
+    expect(instance.chargesEnabled).toBe(true);
+    expect(instance.chargesMax).toBe(7);
+
+    store.setCharacterItemChargesCurrent("Герой", instance.id, 3);
+    store.setCharacterItemChargesMax("Герой", instance.id, 5);
+    expect(instance.chargesMax).toBe(5);
+    expect(instance.chargesMaxManual).toBe(true);
+    expect(instance.chargesCurrent).toBe(3);
+    store.setCharacterItemChargesMax("Герой", instance.id, 0);
+    expect(instance.chargesMax).toBe(0);
+    expect(instance.chargesCurrent).toBe(3);
+    expect(store.characterItemChargesText(instance)).toBe("3");
+
+    const reloaded = new Store();
+    reloaded.deserialize(store.serialize());
+    const loaded = reloaded.getCharacterItems("Герой")[0];
+    expect(loaded.chargesMax).toBe(0);
+    expect(loaded.chargesMaxManual).toBe(true);
+    expect(loaded.chargesCurrent).toBe(3);
+    expect(reloaded.characterItemChargesText(loaded)).toBe("3");
+  });
 });

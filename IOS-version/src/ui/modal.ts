@@ -3,20 +3,94 @@
 import { h } from "./dom";
 import { icon } from "./icons";
 
+export type ModalCloseReason = "user" | "programmatic";
+
 export interface Modal {
-  close: () => void;
+  close: (reason?: ModalCloseReason) => void;
   body: HTMLElement;
+  setTitle: (title: string) => void;
 }
 
-export function openModal(
-  title: string,
-  opts: { footer?: Node[]; onClose?: () => void } = {},
-): Modal {
-  const backdrop = h("div", { class: "modal-backdrop" });
-  const modal = h("div", { class: "modal", role: "dialog", "aria-modal": "true" });
+export interface ModalOptions {
+  footer?: Node[];
+  onClose?: (reason: ModalCloseReason) => void;
+  /** «full» — полноэкранная шторка с фиксированным верхом (поиск, списки). */
+  layout?: "sheet" | "full";
+}
+
+// ---------- Стек открытых модальных окон ----------
+
+interface OpenModalEntry {
+  token: object;
+  close: (reason?: ModalCloseReason) => void;
+}
+
+const modalStack: OpenModalEntry[] = [];
+
+export function hasOpenModals(): boolean {
+  return modalStack.length > 0;
+}
+
+/** Закрывает только верхнее открытое модальное окно (как Back в Android). */
+export function closeTopModal(reason: ModalCloseReason = "user"): boolean {
+  const top = modalStack[modalStack.length - 1];
+  if (!top) return false;
+  top.close(reason);
+  return true;
+}
+
+// ---------- Мобильная клавиатура / visualViewport ----------
+
+let viewportBound = false;
+
+/** Синхронизирует fixed-слой с видимой областью iOS Safari (над клавиатурой). */
+export function syncModalViewport(): void {
+  if (typeof window === "undefined") return;
+  const root = document.documentElement;
+  const vv = window.visualViewport;
+  if (vv) {
+    root.style.setProperty("--modal-vv-height", `${vv.height}px`);
+    root.style.setProperty("--modal-vv-width", `${vv.width}px`);
+    root.style.setProperty("--modal-vv-top", `${vv.offsetTop}px`);
+    root.style.setProperty("--modal-vv-left", `${vv.offsetLeft}px`);
+  } else {
+    root.style.setProperty("--modal-vv-height", `${window.innerHeight}px`);
+    root.style.setProperty("--modal-vv-width", `${window.innerWidth}px`);
+    root.style.setProperty("--modal-vv-top", "0px");
+    root.style.setProperty("--modal-vv-left", "0px");
+  }
+}
+
+function bindViewport(): void {
+  if (viewportBound || typeof window === "undefined") return;
+  viewportBound = true;
+  syncModalViewport();
+  const vv = window.visualViewport;
+  if (vv) {
+    vv.addEventListener("resize", syncModalViewport);
+    vv.addEventListener("scroll", syncModalViewport);
+  }
+  window.addEventListener("resize", syncModalViewport);
+  window.addEventListener("orientationchange", syncModalViewport);
+}
+
+export function openModal(title: string, opts: ModalOptions = {}): Modal {
+  bindViewport();
+  syncModalViewport();
+
+  const full = opts.layout === "full";
+  const backdrop = h("div", {
+    class: `modal-backdrop${full ? " modal-backdrop--full" : ""}`,
+  });
+  const modal = h("div", {
+    class: `modal${full ? " modal--full" : ""}`,
+    role: "dialog",
+    "aria-modal": "true",
+  });
 
   const head = h("div", { class: "modal__head" });
-  head.append(h("div", { class: "modal__title", textContent: title }));
+  const titleEl = h("div", { class: "modal__title", textContent: title });
+  head.append(titleEl);
   const closeButton = h("button", { class: "modal__close", "aria-label": "Закрыть" });
   closeButton.append(icon("close", 18));
   head.append(closeButton);
@@ -33,30 +107,46 @@ export function openModal(
   backdrop.append(modal);
 
   let closed = false;
-  const close = (): void => {
+  const stackToken = {};
+  const removeFromStack = (): void => {
+    const index = modalStack.findIndex((entry) => entry.token === stackToken);
+    if (index >= 0) modalStack.splice(index, 1);
+  };
+  const close = (reason: ModalCloseReason = "programmatic"): void => {
     if (closed) return;
     closed = true;
+    removeFromStack();
     backdrop.remove();
     document.removeEventListener("keydown", onKey);
-    opts.onClose?.();
+    opts.onClose?.(reason);
   };
 
-  closeButton.addEventListener("click", close);
+  closeButton.addEventListener("click", () => close("user"));
   backdrop.addEventListener("click", (event) => {
     // Закрываем только при клике по фону, а не по содержимому.
     if (event.target === backdrop) {
-      close();
+      close("user");
     }
   });
   const onKey = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") {
-      close();
+    if (event.key !== "Escape") return;
+    const top = modalStack[modalStack.length - 1];
+    if (top && top.token === stackToken) {
+      close("user");
     }
   };
   document.addEventListener("keydown", onKey);
 
+  modalStack.push({ token: stackToken, close });
   document.body.append(backdrop);
-  return { close, body };
+  syncModalViewport();
+  return {
+    close,
+    body,
+    setTitle: (next: string) => {
+      titleEl.textContent = next;
+    },
+  };
 }
 
 /** Модальное окно ввода текста. */
@@ -71,11 +161,21 @@ export function promptModal(
       placeholder: opts.placeholder ?? "",
     });
     input.value = opts.initial ?? "";
-    const modal = openModal(title, {
+    let settled = false;
+    let modal!: Modal;
+    const resolveOnce = (value: string | null): void => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    modal = openModal(title, {
       footer: [
         h("button", { class: "btn btn--ghost", textContent: "Отмена" }),
         h("button", { class: "btn", textContent: opts.submitLabel ?? "ОК" }),
       ],
+      onClose: (reason) => {
+        if (reason === "user") resolveOnce(null);
+      },
     });
     modal.body.append(input);
     const [cancelButton, submitButton] = Array.from(
@@ -84,8 +184,8 @@ export function promptModal(
       ),
     );
     const finish = (value: string | null): void => {
-      modal.close();
-      resolve(value);
+      resolveOnce(value);
+      modal.close("programmatic");
     };
     cancelButton.addEventListener("click", () => finish(null));
     submitButton.addEventListener("click", () =>
@@ -117,9 +217,9 @@ export function confirmModal(
     footer: [cancelButton, confirmButton],
   });
   modal.body.append(h("p", { class: "desc__p", textContent: message }));
-  cancelButton.addEventListener("click", () => modal.close());
+  cancelButton.addEventListener("click", () => modal.close("user"));
   confirmButton.addEventListener("click", () => {
-    modal.close();
+    modal.close("user");
     onConfirm();
   });
   return modal;

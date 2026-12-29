@@ -1,156 +1,294 @@
 /** Раздел «Магические предметы». */
 
 import type { App } from "../app";
-import { getCatalog, getItem, getItemDetails } from "../../net/magicItemsApi";
-import { matchesName } from "../../core/textSearch";
+import { getCatalog } from "../../net/magicItemsApi";
+import { matchesName, normalizeName, searchRank } from "../../core/textSearch";
 import { h, eyebrow, sectionTitle } from "../../ui/dom";
-import { filterBar } from "../../ui/filter";
-import { openModal, promptModal } from "../../ui/modal";
-import { renderBlocks } from "../../ui/render";
+import { icon } from "../../ui/icons";
+import { filterMeta, multiFilterBar } from "../../ui/filter";
+import { assignItemToCharacter } from "../descriptionCards";
+
+interface MagicItemsUiState {
+  search: string;
+  type: Set<string>;
+  rarity: Set<string>;
+  attunement: Set<string>;
+  filtersCollapsed: boolean;
+}
+
+const magicItemsState: MagicItemsUiState = {
+  search: "",
+  type: new Set(),
+  rarity: new Set(),
+  attunement: new Set(),
+  filtersCollapsed: true,
+};
+
+export interface MagicItemsStateSnapshot {
+  search: string;
+  type: string[];
+  rarity: string[];
+  attunement: string[];
+  filtersCollapsed: boolean;
+}
+
+export function captureMagicItemsState(): MagicItemsStateSnapshot {
+  return {
+    search: magicItemsState.search,
+    type: [...magicItemsState.type],
+    rarity: [...magicItemsState.rarity],
+    attunement: [...magicItemsState.attunement],
+    filtersCollapsed: magicItemsState.filtersCollapsed,
+  };
+}
+
+export function restoreMagicItemsState(
+  state: MagicItemsStateSnapshot | null | undefined,
+): void {
+  if (!state) return;
+  magicItemsState.search = state.search;
+  magicItemsState.type = new Set(state.type);
+  magicItemsState.rarity = new Set(state.rarity);
+  magicItemsState.attunement = new Set(state.attunement);
+  magicItemsState.filtersCollapsed = state.filtersCollapsed;
+}
 
 export function renderMagicItems(app: App): HTMLElement {
   const root = h("div");
 
-  root.append(eyebrow("Магические предметы — D&D 5E"), sectionTitle("Магические предметы"));
+  const headingRow = h("div", { class: "row row--between" });
+  const headingColumn = h("div");
+  headingColumn.append(
+    eyebrow("Магические предметы — D&D 5E"),
+    sectionTitle("Магические предметы"),
+  );
+  const countPill = h("span", { class: "btn--chip", textContent: "—" });
+  headingRow.append(headingColumn, countPill);
+  root.append(headingRow);
 
-  const pending = app.pendingItem;
-  app.pendingItem = null;
+  if (app.pendingAssignCharacter) {
+    const characterName = app.pendingAssignCharacter;
+    const banner = h("div", { class: "assign-banner" });
+    banner.append(
+      h("p", {
+        class: "small",
+        textContent: `Выбор предмета для персонажа «${characterName}»`,
+      }),
+    );
+    const back = h("button", {
+      class: "btn btn--secondary btn--sm btn--block",
+      textContent: "Вернуться к предметам персонажа",
+    });
+    back.addEventListener("click", () => {
+      app.pendingAssignCharacter = null;
+      app.openCharacterItems(characterName);
+    });
+    banner.append(back);
+    root.append(banner);
+  }
 
+  const searchCard = h("div", { class: "search-card" });
+  const searchRow = h("div", { class: "row" });
   const search = h("input", {
     class: "input",
     type: "search",
-    placeholder: "Поиск предмета…",
+    placeholder: "Поиск по названию",
+    style: { flex: "1" },
+  });
+  search.value = magicItemsState.search;
+  const filtersToggle = h("button", {
+    class: "btn btn--secondary btn--sm",
+    textContent: "Фильтры",
+  });
+  searchRow.append(search, filtersToggle);
+  searchCard.append(searchRow);
+  const filterPanel = h("div", { style: { marginTop: "8px" } });
+  filterPanel.style.display = magicItemsState.filtersCollapsed ? "none" : "block";
+  filtersToggle.addEventListener("click", () => {
+    magicItemsState.filtersCollapsed = !magicItemsState.filtersCollapsed;
+    filterPanel.style.display = magicItemsState.filtersCollapsed ? "none" : "block";
+  });
+  searchCard.append(filterPanel);
+  root.append(searchCard);
+
+  const status = h("p", {
+    class: "muted small",
+    textContent: "Загрузка магических предметов с dnd.su…",
   });
   const list = h("div", { class: "list", style: { marginTop: "10px" } });
-  const status = h("p", { class: "muted", textContent: "Загрузка каталога…" });
-  const filtersBox = h("div");
-  root.append(search, filtersBox, status, list);
+  root.append(status, list);
 
-  void (async () => {
-    const [ok, catalog] = await getCatalog();
-    if (!ok || !catalog) {
+  let currentCatalog: Awaited<ReturnType<typeof getCatalog>>[1] = null;
+  let draw: (() => void) | null = null;
+
+  search.addEventListener("input", () => {
+    magicItemsState.search = search.value;
+    draw?.();
+  });
+
+  const setup = (
+    catalog: NonNullable<Awaited<ReturnType<typeof getCatalog>>[1]>,
+    online: boolean,
+  ): void => {
+    currentCatalog = catalog;
+    status.textContent = online ? "● Онлайн" : "Не удалось подключиться к dnd.su";
+    status.classList.toggle("error-text", !online);
+
+    draw = (): void => {
+      const query = magicItemsState.search;
+      const normalizedQuery = normalizeName(query);
+      const found = catalog.items
+        .filter((item) => {
+          if (
+            magicItemsState.type.size &&
+            !item.types.some((v) => magicItemsState.type.has(v))
+          ) {
+            return false;
+          }
+          if (
+            magicItemsState.rarity.size &&
+            !item.rarities.some((v) => magicItemsState.rarity.has(v))
+          ) {
+            return false;
+          }
+          if (
+            magicItemsState.attunement.size &&
+            !item.attunements.some((v) => magicItemsState.attunement.has(v))
+          ) {
+            return false;
+          }
+          return matchesName(item.name, query);
+        })
+        .sort((a, b) => {
+          const rankA = searchRank(a.name, normalizedQuery);
+          const rankB = searchRank(b.name, normalizedQuery);
+          if (rankA !== rankB) return rankA - rankB;
+          const nameA = normalizeName(a.name);
+          const nameB = normalizeName(b.name);
+          if (nameA !== nameB) return nameA < nameB ? -1 : 1;
+          return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+        });
+      list.replaceChildren();
+      if (!found.length) {
+        list.append(h("p", { class: "empty", textContent: "Ничего не найдено" }));
+      } else {
+        for (const item of found) {
+          const li = h("li", {
+            class: "row",
+            style: { alignItems: "stretch" },
+          });
+          const card = h("button", {
+            class: "card",
+            style: { flex: "1", width: "auto" },
+          });
+          const ic = h("div", { class: "card__icon" });
+          ic.append(icon("diamond", 18));
+          const main = h("div", { class: "card__main" });
+          main.append(
+            h("div", { class: "card__title", textContent: item.name }),
+            h("div", {
+              class: "card__sub",
+              textContent: [
+                ...item.types,
+                ...item.rarities,
+                ...item.attunements.map((v) => v.toLowerCase()),
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            }),
+          );
+          card.append(ic, main);
+          card.addEventListener("click", () =>
+            app.openCard({ kind: "item", id: item.id, title: item.name }),
+          );
+          const plus = h("button", {
+            class: "btn--icon",
+            "aria-label": "Добавить предмет",
+          });
+          plus.append(icon("plus", 18));
+          plus.addEventListener("click", () => {
+            const record = app.store.getMagicItem(item.id);
+            void assignItemToCharacter(app, {
+              id: item.id,
+              name: item.name,
+              link: item.link,
+              blocks: record?.blocks ?? [],
+            });
+          });
+          li.append(card, plus);
+          list.append(li);
+        }
+      }
+      if (found.length === catalog.items.length) {
+        countPill.textContent = `Предметов: ${found.length}`;
+      } else {
+        countPill.textContent = `Найдено: ${found.length} из ${catalog.items.length}`;
+      }
+    };
+
+    filterPanel.replaceChildren(
+      multiFilterBar([
+        {
+          label: "Тип",
+          options: [...catalog.typeOrder],
+          selected: magicItemsState.type,
+          onChange: () => draw?.(),
+        },
+        {
+          label: "Редкость",
+          options: [...catalog.rarityOrder],
+          selected: magicItemsState.rarity,
+          onChange: () => draw?.(),
+        },
+        {
+          label: "Настройка",
+          options: [...catalog.attunementOrder],
+          selected: magicItemsState.attunement,
+          onChange: () => draw?.(),
+        },
+      ]),
+      filterMeta(
+        () => {
+          magicItemsState.search = "";
+          magicItemsState.type.clear();
+          magicItemsState.rarity.clear();
+          magicItemsState.attunement.clear();
+          search.value = "";
+          app.refresh({ preserveScroll: true });
+        },
+        () => {
+          void load(true);
+        },
+      ),
+    );
+    draw();
+  };
+
+  const load = async (force: boolean): Promise<void> => {
+    status.textContent = "Загрузка магических предметов с dnd.su…";
+    status.classList.remove("error-text");
+    const [ok, catalog] = await getCatalog(force);
+    if (!catalog) {
+      if (force && currentCatalog) {
+        // Старый снимок остаётся в памяти.
+        setup(currentCatalog, false);
+        return;
+      }
       status.textContent = "";
+      list.replaceChildren();
       list.append(
-        h("p", { class: "error-text", textContent: "Не удалось загрузить каталог dnd.su. Проверьте подключение." }),
+        h("p", {
+          class: "error-text",
+          textContent:
+            "Не удалось загрузить магические предметы.\nПроверьте соединение и нажмите «Обновить».",
+          style: { whiteSpace: "pre-line" },
+        }),
       );
       return;
     }
-    status.textContent = "";
+    setup(catalog, ok);
+  };
 
-    const state = { rarity: "" };
-    filtersBox.append(
-      filterBar([
-        { options: [...catalog.rarityOrder], placeholder: "Редкость", onChange: (v) => { state.rarity = v; render(); } },
-      ]),
-    );
-
-    const render = (): void => {
-      const found = catalog.items
-        .filter((i) => {
-          if (!matchesName(i.name, search.value)) return false;
-          if (state.rarity && !i.rarities.includes(state.rarity)) return false;
-          return true;
-        })
-        .slice(0, 80);
-      list.replaceChildren();
-      if (!found.length) {
-        list.append(h("p", { class: "empty", textContent: "Ничего не найдено." }));
-        return;
-      }
-      for (const item of found) {
-        const card = h("button", { class: "card" });
-        const main = h("div", { class: "card__main" });
-        main.append(
-          h("div", { class: "card__title", textContent: item.name }),
-          h("div", {
-            class: "card__sub",
-            textContent: [...item.rarities, ...item.types].filter(Boolean).join(" · "),
-          }),
-        );
-        card.append(main);
-        card.addEventListener("click", () => void openItem(app, item.id));
-        list.append(card);
-      }
-    };
-    search.addEventListener("input", render);
-    render();
-    if (pending) {
-      void openItem(app, pending);
-    }
-  })();
-
+  void load(false);
   return root;
-}
-
-async function openItem(app: App, id: string): Promise<void> {
-  const modal = openModal("Предмет");
-  modal.body.append(h("p", { class: "muted", textContent: "Загрузка…" }));
-
-  const [ok, details] = await getItemDetails(id);
-  modal.body.replaceChildren();
-  if (!ok || !details) {
-    modal.body.append(
-      h("p", { class: "empty", textContent: "Не удалось загрузить предмет. Проверьте подключение." }),
-    );
-    return;
-  }
-
-  modal.body.append(
-    renderBlocks(details.blocks, {
-      onItem: (next) => {
-        modal.close();
-        void openItem(app, next);
-      },
-      onCreature: (path) => {
-        modal.close();
-        app.openCreature(path);
-      },
-    }),
-  );
-
-  const assignButton = h("button", { class: "btn btn--block", textContent: "Выдать персонажу" });
-  assignButton.addEventListener("click", () => {
-    modal.close();
-    void assignItem(app, details.id, details);
-  });
-  modal.body.append(assignButton);
-}
-
-async function assignItem(
-  app: App,
-  itemId: string,
-  details: { id: string; name: string; link: string; blocks: unknown[] },
-): Promise<void> {
-  const catalogItem = await getItem(itemId);
-
-  const fromCharacter = app.pendingAssignCharacter;
-  app.pendingAssignCharacter = null;
-  let target = fromCharacter;
-  if (!target) {
-    const names = app.store.listCharacters();
-    if (names.length === 1) {
-      target = names[0];
-    } else if (names.length > 1) {
-      target = await promptModal("Кому выдать предмет?", { placeholder: "Имя персонажа" });
-    } else {
-      target = await promptModal("Новый персонаж", { placeholder: "Имя персонажа", submitLabel: "Создать и выдать" });
-    }
-  }
-  if (!target) return;
-
-  app.store.addCharacterItem(
-    target,
-    itemId,
-    details.name,
-    details.link,
-    catalogItem?.types ?? null,
-    catalogItem?.rarities ?? null,
-    catalogItem?.attunements ?? null,
-    details.blocks as never[],
-  );
-  if (fromCharacter) {
-    app.openCharacterItems(fromCharacter);
-  } else {
-    app.refresh();
-  }
 }

@@ -22,8 +22,9 @@ test("добавление, просмотр и удаление заклина�
   await expect(page.getByText("Свет · заговор")).toBeVisible();
 
   await page.locator(".modal").getByRole("button", { name: "Огненный шар · 3 уровень" }).click();
+  await page.locator(".modal").getByRole("button", { name: "Добавить в книгу" }).click();
   // Заклинание появилось в списке персонажа.
-  await expect(page.getByText("Огненный шар · 3 уровень")).toBeVisible();
+  await expect(page.locator(".content").getByRole("button", { name: "Огненный шар · 3 уровень" })).toBeVisible();
 
   // Открыть описание — в нём есть интерактивные кости «8к6».
   await page.locator(".content").getByRole("button", { name: "Огненный шар · 3 уровень" }).click();

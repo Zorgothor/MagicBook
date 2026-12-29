@@ -524,6 +524,92 @@ select {
   font-weight: 700;
 }
 
+.filter-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.filter-option.is-active {
+  background: var(--page-deep);
+}
+
+.search-card {
+  background: var(--page-alt);
+  border: 1px solid var(--gold-dark);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+}
+
+.filter-bar--columns {
+  align-items: flex-start;
+  gap: 6px;
+  overflow-x: visible;
+}
+
+.filter-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.filter-caption {
+  text-align: center;
+  margin: 0;
+}
+
+.filter-column .filter-chip {
+  width: 100%;
+  min-height: 36px;
+  font-size: 12px;
+}
+
+.filter-meta {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.pick-banner,
+.assign-banner {
+  background: var(--accent);
+  border: 1px solid var(--gold-dark);
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: var(--select-fg);
+  margin: 6px 0;
+}
+
+.assign-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assign-banner p {
+  margin: 0;
+}
+
+.spell-section-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-align: left;
+}
+
 /* ---------- Поля ---------- */
 
 .input {
@@ -747,7 +833,10 @@ select {
 
 .modal-backdrop {
   position: fixed;
-  inset: 0;
+  top: var(--modal-vv-top, 0px);
+  left: var(--modal-vv-left, 0px);
+  width: var(--modal-vv-width, 100%);
+  height: var(--modal-vv-height, 100%);
   background: rgba(11, 7, 4, 0.6);
   display: flex;
   align-items: flex-end;
@@ -765,6 +854,30 @@ select {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Полноэкранная шторка с фиксированным верхом: поиск и списки. */
+.modal-backdrop--full {
+  align-items: flex-start;
+}
+
+.modal--full {
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+}
+
+.modal--full .modal__head {
+  flex: 0 0 auto;
+}
+
+.modal--full .modal__body {
+  flex: 1;
+  min-height: 0;
+}
+
+.modal--full .modal__footer {
+  flex: 0 0 auto;
 }
 
 .modal__head {
@@ -799,6 +912,7 @@ select {
   padding-bottom: calc(16px + var(--safe-bottom));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  min-height: 0;
 }
 
 .modal__footer {
@@ -856,4 +970,22 @@ select {
   font-size: 12px;
   font-style: italic;
   margin: 6px 0;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(28px + var(--safe-bottom));
+  transform: translateX(-50%);
+  max-width: min(88vw, 420px);
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--cover-dark);
+  border: 1px solid var(--gold-dark);
+  color: var(--gold-light);
+  font-size: 13px;
+  text-align: center;
+  z-index: 300;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }

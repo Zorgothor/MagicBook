@@ -33,12 +33,12 @@ const BESTIARY_LIST_URL =
 const ITEM_BLOCK = "<div class='col list-item__beast";
 
 function parseDangerMap(page: string): Record<string, string> {
-  const match = /name="danger"[^>]*data-list="([^"]+)"/s.exec(page);
+  const match = /name=["']danger["'][^>]*data-list=(["'])(.*?)\1/s.exec(page);
   if (!match) return {};
   let groups: unknown;
   try {
     groups = JSON.parse(
-      match[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"),
+      match[2].replace(/&quot;/g, '"').replace(/&amp;/g, "&"),
     );
   } catch {
     return {};
@@ -210,6 +210,7 @@ export async function fetchFilteredLinks(
 }
 
 let bestiaryCache: Bestiary | null = null;
+let bestiaryLoading: Promise<[boolean, Bestiary | null]> | null = null;
 
 export async function getBestiary(
   force = false,
@@ -217,15 +218,25 @@ export async function getBestiary(
   if (bestiaryCache !== null && !force) {
     return [true, bestiaryCache];
   }
-  const [ok, data] = await fetchBestiary();
-  if (ok && data !== null) {
-    bestiaryCache = data;
-    return [true, data];
+  if (!force && bestiaryLoading !== null) {
+    return bestiaryLoading;
   }
-  if (bestiaryCache !== null) {
-    return [false, bestiaryCache];
+  const loading = fetchBestiary().then(([ok, data]) => {
+    if (ok && data !== null) {
+      bestiaryCache = data;
+      return [true, data] as [boolean, Bestiary | null];
+    }
+    if (bestiaryCache !== null) {
+      return [false, bestiaryCache] as [boolean, Bestiary | null];
+    }
+    return [false, null] as [boolean, Bestiary | null];
+  });
+  bestiaryLoading = loading;
+  try {
+    return await loading;
+  } finally {
+    if (bestiaryLoading === loading) bestiaryLoading = null;
   }
-  return [false, null];
 }
 
 export async function fetchCreatureDetails(

@@ -2,24 +2,118 @@
 
 import type { App } from "../app";
 import type { CharacterItem, MagicItemRecord } from "../../core/store";
-import { Spell, allSections, filterSpells, searchSpells } from "../../core/spells";
-import { fetchSpells, fetchSpellDescription } from "../../net/spellsApi";
+import {
+  Spell,
+  allSections,
+  filterSpells,
+  searchSpells,
+} from "../../core/spells";
+import {
+  fetchSpellDescription,
+  getSpellsCatalog,
+  linkForSpellName,
+} from "../../net/spellsApi";
+import { creatureLinks } from "../../core/description";
 import * as itemRarity from "../../core/itemRarity";
+import {
+  chargesDisplay,
+  chargesLimit,
+  parseCurrentValue,
+  parseMaxValue,
+} from "../../core/itemCharges";
 import { matchesName } from "../../core/textSearch";
 import { h, eyebrow, ornament, sectionTitle } from "../../ui/dom";
 import { icon } from "../../ui/icons";
+import { filterMeta, multiFilterBar } from "../../ui/filter";
 import { confirmModal, openModal, promptModal } from "../../ui/modal";
 import { renderBlocks } from "../../ui/render";
+import {
+  descriptionHandlers,
+  ensureCreatureLinks,
+  ensureItemDetailsCached,
+} from "../descriptionCards";
 
 let selectedCharacter: string | null = null;
 let characterTab: "spells" | "items" = "spells";
 let spellAllSelected = true;
 let spellSelectedSections = new Set<string>();
 let spellFiltersCollapsed = false;
+let collapsedSpellSections = new Set<string>();
+let itemsFilterCharacter = "";
 let itemsSearchQuery = "";
+let itemsFiltersCollapsed = false;
 let itemsTypeSelected = new Set<string>();
 let itemsRaritySelected = new Set<string>();
 let itemsAttunementSelected = new Set<string>();
+let searchAllSelected = true;
+let searchSelectedSections = new Set<string>();
+let searchFiltersCollapsed = true;
+
+export interface MagicBookState {
+  selectedCharacter: string | null;
+  characterTab: "spells" | "items";
+  spellAllSelected: boolean;
+  spellSelectedSections: string[];
+  spellFiltersCollapsed: boolean;
+  collapsedSpellSections: string[];
+  itemsFilterCharacter: string;
+  itemsSearchQuery: string;
+  itemsFiltersCollapsed: boolean;
+  itemsTypeSelected: string[];
+  itemsRaritySelected: string[];
+  itemsAttunementSelected: string[];
+  searchAllSelected: boolean;
+  searchSelectedSections: string[];
+  searchFiltersCollapsed: boolean;
+}
+
+export function captureMagicBookState(): MagicBookState {
+  return {
+    selectedCharacter,
+    characterTab,
+    spellAllSelected,
+    spellSelectedSections: [...spellSelectedSections],
+    spellFiltersCollapsed,
+    collapsedSpellSections: [...collapsedSpellSections],
+    itemsFilterCharacter,
+    itemsSearchQuery,
+    itemsFiltersCollapsed,
+    itemsTypeSelected: [...itemsTypeSelected],
+    itemsRaritySelected: [...itemsRaritySelected],
+    itemsAttunementSelected: [...itemsAttunementSelected],
+    searchAllSelected,
+    searchSelectedSections: [...searchSelectedSections],
+    searchFiltersCollapsed,
+  };
+}
+
+export function restoreMagicBookState(state: MagicBookState | null | undefined): void {
+  if (!state) return;
+  selectedCharacter = state.selectedCharacter;
+  characterTab = state.characterTab;
+  spellAllSelected = state.spellAllSelected;
+  spellSelectedSections = new Set(state.spellSelectedSections);
+  spellFiltersCollapsed = state.spellFiltersCollapsed;
+  collapsedSpellSections = new Set(state.collapsedSpellSections);
+  itemsFilterCharacter = state.itemsFilterCharacter;
+  itemsSearchQuery = state.itemsSearchQuery;
+  itemsFiltersCollapsed = state.itemsFiltersCollapsed;
+  itemsTypeSelected = new Set(state.itemsTypeSelected);
+  itemsRaritySelected = new Set(state.itemsRaritySelected);
+  itemsAttunementSelected = new Set(state.itemsAttunementSelected);
+  searchAllSelected = state.searchAllSelected;
+  searchSelectedSections = new Set(state.searchSelectedSections);
+  searchFiltersCollapsed = state.searchFiltersCollapsed;
+}
+
+export function backToShelf(app: App): boolean {
+  if (selectedCharacter) {
+    selectedCharacter = null;
+    app.refresh();
+    return true;
+  }
+  return false;
+}
 
 function statusLine(app: App): HTMLElement {
   return h("p", {
@@ -202,7 +296,7 @@ function renderCharacter(app: App, name: string): HTMLElement {
   deleteButton.addEventListener("click", () => {
     confirmModal(
       "Удалить персонажа",
-      `Удалить персонажа «${name}» и все его данные?`,
+      `Удалить персонажа «${name}»?\n\nВсе его заклинания тоже будут удалены.`,
       "Удалить",
       () => {
         app.store.deleteCharacter(name);
@@ -277,14 +371,25 @@ function renderSpells(app: App, characterName: string): HTMLElement {
 
   const rebuildList = (): void => {
     listBox.replaceChildren();
-    const visible = spellAllSelected
-      ? spells
-      : filterSpells(spells, spellSelectedSections);
+    const visible = (
+      spellAllSelected ? [...spells] : filterSpells(spells, spellSelectedSections)
+    ).sort((a, b) => {
+      const rankA = a.isCurse ? 0 : a.level;
+      const rankB = b.isCurse ? 0 : b.level;
+      if (rankA !== rankB) return rankA - rankB;
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
     if (!visible.length) {
-      listBox.append(h("p", { class: "empty", textContent: "Ничего не найдено" }));
+      listBox.append(
+        h("p", {
+          class: "empty",
+          textContent:
+            "Ничего не найдено.\nЗаклинаний нет.\nНажмите «+ Заклинание».",
+          style: { whiteSpace: "pre-line" },
+        }),
+      );
       return;
     }
-    // Группировка по разделам
     const groups = new Map<string, Spell[]>();
     for (const spell of visible) {
       const key = spell.section;
@@ -299,15 +404,26 @@ function renderSpells(app: App, characterName: string): HTMLElement {
       return ab - bb;
     });
     for (const sectionName of orderedSections) {
-      const group = groups.get(sectionName)!;
-      listBox.append(
-        h("p", {
-          class: "eyebrow",
-          style: { margin: "8px 0 2px" },
-          textContent: sectionName,
-        }),
+      const collapsed = collapsedSpellSections.has(sectionName);
+      const header = h("button", {
+        class: "spell-section-header",
+        type: "button",
+      });
+      header.append(
+        icon(collapsed ? "arrow-right" : "down", 14),
+        document.createTextNode(`◆  ${sectionName}`),
       );
-      for (const spell of group) {
+      header.addEventListener("click", () => {
+        if (collapsedSpellSections.has(sectionName)) {
+          collapsedSpellSections.delete(sectionName);
+        } else {
+          collapsedSpellSections.add(sectionName);
+        }
+        rebuildList();
+      });
+      listBox.append(header);
+      if (collapsed) continue;
+      for (const spell of groups.get(sectionName)!) {
         listBox.append(spellRow(app, characterName, spell));
       }
     }
@@ -343,7 +459,14 @@ function spellRow(app: App, characterName: string, spell: Spell): HTMLElement {
   const main = h("div", { class: "card__main" });
   main.append(h("div", { class: "card__title", textContent: spell.displayText }));
   card.append(main);
-  card.addEventListener("click", () => void openSpellDescription(app, spell));
+  card.addEventListener("click", () =>
+    app.openCard({
+      kind: "spell",
+      path: spell.link || spell.key(),
+      name: spell.name,
+      characterName,
+    }),
+  );
 
   const deleteButton = h("button", {
     class: "btn--icon",
@@ -373,21 +496,66 @@ function spellRow(app: App, characterName: string, spell: Spell): HTMLElement {
 function renderItems(app: App, characterName: string): HTMLElement {
   const box = h("div");
   const items = app.store.getCharacterItems(characterName);
+  if (itemsFilterCharacter !== characterName) {
+    itemsFilterCharacter = characterName;
+    itemsSearchQuery = "";
+    itemsFiltersCollapsed = false;
+    itemsTypeSelected = new Set();
+    itemsRaritySelected = new Set();
+    itemsAttunementSelected = new Set();
+  }
 
-  // Поиск
+  const listBox = h("div", { class: "list", style: { marginTop: "8px" } });
+
+  const searchCard = h("div", { class: "search-card" });
+  const searchRow = h("div", { class: "row" });
   const searchInput = h("input", {
     class: "input input--sm",
     type: "search",
     placeholder: "Поиск по названию",
+    style: { flex: "1" },
   });
   searchInput.value = itemsSearchQuery;
-
-  const listBox = h("div", { class: "list", style: { marginTop: "8px" } });
+  const filtersToggle = h("button", {
+    class: "btn btn--secondary btn--sm",
+    textContent: "Фильтры",
+  });
+  searchRow.append(searchInput, filtersToggle);
+  searchCard.append(searchRow);
 
   const filterOptions = collectItemFilterOptions(app, items);
+  const filterPanel = h("div", { style: { marginTop: "8px" } });
+  filterPanel.style.display = itemsFiltersCollapsed ? "none" : "block";
+  filtersToggle.addEventListener("click", () => {
+    itemsFiltersCollapsed = !itemsFiltersCollapsed;
+    filterPanel.style.display = itemsFiltersCollapsed ? "none" : "block";
+  });
 
   const rebuildList = (): void => {
     listBox.replaceChildren();
+    if (!items.length) {
+      const emptyCard = h("div", {
+        class: "card",
+        style: { justifyContent: "center" },
+      });
+      const inner = h("div", { class: "empty" });
+      const ic = h("div", {
+        class: "card__icon",
+        style: { color: "var(--gold-dark)" },
+      });
+      ic.append(icon("diamond", 34));
+      inner.append(
+        ic,
+        h("p", {
+          textContent:
+            "У персонажа пока нет магических предметов.\n\nНажмите «Добавить предмет», чтобы выдать первый.",
+          style: { whiteSpace: "pre-line" },
+        }),
+      );
+      emptyCard.append(inner);
+      listBox.append(emptyCard);
+      return;
+    }
     const visible = items
       .filter((instance) => {
         const info = app.store.getMagicItem(instance.itemId);
@@ -418,27 +586,76 @@ function renderItems(app: App, characterName: string): HTMLElement {
     }
   };
 
+  if (filterOptions.type.length || filterOptions.rarity.length || filterOptions.attunement.length) {
+    filterPanel.append(
+      multiFilterBar([
+        {
+          label: "Тип",
+          options: filterOptions.type,
+          selected: itemsTypeSelected,
+          onChange: () => rebuildList(),
+        },
+        {
+          label: "Редкость",
+          options: filterOptions.rarity,
+          selected: itemsRaritySelected,
+          onChange: () => rebuildList(),
+        },
+        {
+          label: "Настройка",
+          options: filterOptions.attunement,
+          selected: itemsAttunementSelected,
+          onChange: () => rebuildList(),
+        },
+      ]),
+      filterMeta(
+        () => {
+          itemsTypeSelected.clear();
+          itemsRaritySelected.clear();
+          itemsAttunementSelected.clear();
+          itemsSearchQuery = "";
+          searchInput.value = "";
+          app.refresh({ preserveScroll: true });
+        },
+        () => {
+          void ensureCharacterItemDetails(app, characterName).then(() => {
+            app.refresh({ preserveScroll: true });
+          });
+        },
+      ),
+    );
+  }
+  searchCard.append(filterPanel);
+  box.append(searchCard);
+
   searchInput.addEventListener("input", () => {
     itemsSearchQuery = searchInput.value.trim();
     rebuildList();
   });
 
-  box.append(searchInput);
-
-  // Фильтры
-  if (filterOptions.type.length || filterOptions.rarity.length || filterOptions.attunement.length) {
-    const filterPanel = h("div", { class: "filter-bar" });
-    filterPanel.append(
-      multiSelect("Тип", filterOptions.type, itemsTypeSelected, rebuildList),
-      multiSelect("Редкость", filterOptions.rarity, itemsRaritySelected, rebuildList),
-      multiSelect("Настройка", filterOptions.attunement, itemsAttunementSelected, rebuildList),
-    );
-    box.append(filterPanel);
-  }
-
   box.append(listBox);
   rebuildList();
+  void ensureCharacterItemDetails(app, characterName).then((changed) => {
+    if (
+      changed &&
+      selectedCharacter === characterName &&
+      characterTab === "items"
+    ) {
+      app.refresh({ preserveScroll: true });
+    }
+  });
   return box;
+}
+
+async function ensureCharacterItemDetails(
+  app: App,
+  characterName: string,
+): Promise<boolean> {
+  const items = app.store.getCharacterItems(characterName);
+  const results = await Promise.all(
+    items.map((instance) => ensureItemDetailsCached(app, instance.itemId)),
+  );
+  return results.some(Boolean);
 }
 
 function rank(name: string, query: string): number {
@@ -486,51 +703,6 @@ function collectItemFilterOptions(
   };
 }
 
-function multiSelect(
-  label: string,
-  options: string[],
-  selected: Set<string>,
-  onChange: () => void,
-): HTMLElement {
-  const button = h("button", { class: "btn--chip" });
-  const update = (): void => {
-    button.textContent = selected.size ? `${label}: ${selected.size}` : label;
-    button.classList.toggle("is-active", selected.size > 0);
-  };
-  update();
-  button.addEventListener("click", () => {
-    const modal = openModal(label);
-    for (const option of options) {
-      const row = h("button", { class: "card" });
-      const main = h("div", { class: "card__main" });
-      main.append(h("div", { class: "card__title", textContent: option }));
-      row.append(main);
-      if (selected.has(option)) {
-        const mark = h("div", { class: "card__meta" });
-        mark.append(icon("check", 16));
-        row.append(mark);
-      }
-      row.addEventListener("click", () => {
-        if (selected.has(option)) selected.delete(option);
-        else selected.add(option);
-        modal.close();
-        update();
-        onChange();
-      });
-      modal.body.append(row);
-    }
-    const clearBtn = h("button", { class: "btn btn--secondary btn--block", textContent: "Сбросить" });
-    clearBtn.addEventListener("click", () => {
-      selected.clear();
-      modal.close();
-      update();
-      onChange();
-    });
-    modal.body.append(h("div", { style: { height: "8px" } }), clearBtn);
-  });
-  return button;
-}
-
 function itemRow(
   app: App,
   characterName: string,
@@ -539,7 +711,16 @@ function itemRow(
   const info = app.store.getMagicItem(instance.itemId);
   const li = h("li", { class: "row", style: { alignItems: "stretch" } });
 
-  const card = h("button", { class: "card", style: { flex: 1, width: "auto" } });
+  const body = h("div", {
+    style: {
+      flex: "1",
+      minWidth: "0",
+      display: "flex",
+      flexDirection: "column",
+      gap: "4px",
+    },
+  });
+  const card = h("button", { class: "card", style: { width: "auto" } });
   const diamond = h("div", { class: "card__icon" });
   diamond.append(icon("diamond", 18));
   const main = h("div", { class: "card__main" });
@@ -558,7 +739,19 @@ function itemRow(
     main.append(h("div", { class: "card__sub", textContent: metaParts.join(" · ") }));
   }
 
-  // Выбор редкости для «редкость варьируется»
+  card.append(diamond, main);
+  card.addEventListener("click", () =>
+    app.openCard({
+      kind: "character-item",
+      characterName,
+      instanceId: instance.id,
+      itemId: instance.itemId,
+    }),
+  );
+  body.append(card);
+
+  // Выбор редкости для «редкость варьируется» — отдельная кнопка-сосед,
+  // а не вложенная кнопка внутри карточки (иначе клик открывал два окна).
   if (info && itemRarity.isVarying(info.rarities, info.blocks)) {
     const variants = itemRarity.variants(info.blocks);
     if (variants.length) {
@@ -567,12 +760,9 @@ function itemRow(
         textContent: instance.rarity ? `Редкость: ${instance.rarity}` : "Редкость: выберите",
       });
       picker.addEventListener("click", () => showRarityDialog(app, characterName, instance, variants));
-      main.append(h("div", { style: { marginTop: "4px" } }), picker);
+      body.append(picker);
     }
   }
-
-  card.append(diamond, main);
-  card.addEventListener("click", () => openItemDetails(app, characterName, instance));
 
   const actions = h("div", { class: "row", style: { flexDirection: "column", justifyContent: "center", gap: "4px" } });
   if (instance.chargesEnabled) {
@@ -581,15 +771,22 @@ function itemRow(
       textContent: app.store.characterItemChargesText(instance),
       "aria-label": "Заряды",
     });
-    chargeBtn.addEventListener("click", () => showChargesDialog(app, characterName, instance));
+    chargeBtn.addEventListener("click", () =>
+      showChargesDialog(app, characterName, instance, () => {
+        const current = app.store.getCharacterItem(characterName, instance.id);
+        if (current && current.chargesEnabled) {
+          chargeBtn.textContent = app.store.characterItemChargesText(current);
+        }
+      }),
+    );
     actions.append(chargeBtn);
   }
   const deleteBtn = h("button", { class: "btn--icon", "aria-label": "Удалить предмет", style: { color: "var(--danger)" } });
   deleteBtn.append(icon("trash", 16));
   deleteBtn.addEventListener("click", () => {
     confirmModal(
-      "Удалить предмет",
-      `Удалить «${app.store.characterItemDisplayName(characterName, instance)}» у персонажа?`,
+      "Удалить магический предмет",
+      "Удалить этот магический предмет у персонажа?",
       "Удалить",
       () => {
         app.store.deleteCharacterItem(characterName, instance.id);
@@ -600,7 +797,7 @@ function itemRow(
   });
   actions.append(deleteBtn);
 
-  li.append(card, actions);
+  li.append(body, actions);
   return li;
 }
 
@@ -635,95 +832,194 @@ function showChargesDialog(
   app: App,
   characterName: string,
   instance: CharacterItem,
+  onChanged?: () => void,
 ): void {
-  const modal = openModal("Заряды");
-  const max = instance.chargesMax;
-  modal.body.append(
-    h("p", { class: "muted", textContent: max > 0 ? `Максимум зарядов: ${max}` : "Максимум зарядов не указан" }),
-  );
+  const fresh = app.store.getCharacterItem(characterName, instance.id) ?? instance;
+  let lastValidMax = fresh.chargesMax;
+  let lastValidCurrent = fresh.chargesCurrent;
 
-  const row = h("div", { class: "row row--between" });
+  const maxInfo = h("p", { class: "muted" });
+  const maxInput = h("input", {
+    class: "input",
+    type: "text",
+    inputMode: "numeric",
+    "aria-label": "Максимум зарядов",
+    style: { width: "72px", textAlign: "center", flex: "0 0 auto" },
+  });
+  maxInput.value = lastValidMax > 0 ? String(lastValidMax) : "";
+  maxInput.placeholder = "—";
+
+  const errorText = h("p", { class: "error-text", style: { minHeight: "1em" } });
+  const maxRow = h("div", { class: "row row--between" });
+  maxRow.append(maxInfo, maxInput);
+
+  const currentDisplay = h("p", {
+    class: "title title--md",
+    style: { textAlign: "center", margin: "4px 0 8px" },
+  });
+  const controls = h("div", { class: "row", style: { justifyContent: "center" } });
   const minus = h("button", { class: "btn btn--secondary btn--sm", textContent: "−" });
-  const currentText = h("span", { class: "title title--md" });
+  const currentInput = h("input", {
+    class: "input",
+    type: "text",
+    inputMode: "numeric",
+    "aria-label": "Текущее количество зарядов",
+    style: { width: "72px", textAlign: "center", flex: "0 0 auto" },
+  });
   const plus = h("button", { class: "btn btn--sm", textContent: "+" });
-  const update = (): void => {
-    currentText.textContent = app.store.characterItemChargesText(instance);
+  controls.append(minus, currentInput, plus);
+
+  const modal = openModal("Заряды предмета", {
+    footer: [h("button", { class: "btn btn--block", textContent: "Сохранить" })],
+    onClose: () => {
+      app.refresh({ preserveScroll: true });
+    },
+  });
+  const saveButton = modal.body.parentElement!.querySelector<HTMLButtonElement>(
+    ".modal__footer .btn",
+  );
+  saveButton?.addEventListener("click", () => modal.close("user"));
+
+  const updateInfo = (): void => {
+    maxInfo.textContent =
+      lastValidMax > 0
+        ? `Максимум зарядов: ${lastValidMax}`
+        : "Максимум зарядов не указан";
   };
-  minus.addEventListener("click", () => {
-    app.store.setCharacterItemChargesCurrent(characterName, instance.id, instance.chargesCurrent - 1);
-    update();
-  });
-  plus.addEventListener("click", () => {
-    app.store.setCharacterItemChargesCurrent(characterName, instance.id, instance.chargesCurrent + 1);
-    update();
-  });
-  row.append(minus, currentText, plus);
-  modal.body.append(row);
-  update();
+  const updateDisplay = (): void => {
+    currentDisplay.textContent = chargesDisplay(lastValidCurrent, lastValidMax);
+    currentInput.value = String(lastValidCurrent);
+  };
+  const notify = (): void => {
+    onChanged?.();
+  };
 
-  const toggle = h("button", {
-    class: "btn btn--secondary btn--block",
-    textContent: instance.chargesEnabled ? "Удалить заряды" : "Добавить заряды",
-  });
-  toggle.addEventListener("click", () => {
-    app.store.setCharacterItemChargesEnabled(characterName, instance.id, !instance.chargesEnabled);
-    modal.close();
-    app.refresh();
-  });
-  modal.body.append(h("div", { style: { height: "8px" } }), toggle);
-}
-
-// ---------- Описание заклинания ----------
-
-async function openSpellDescription(app: App, spell: Spell): Promise<void> {
-  const modal = openModal(spell.name);
-  modal.body.append(h("p", { class: "muted", textContent: "Загрузка…" }));
-
-  let blocks = app.store.getDescription(spell);
-  if (!blocks.length) {
-    const [ok, fetched] = await fetchSpellDescription(spell.link);
-    if (ok) {
-      blocks = fetched;
-      app.store.setDescription(spell, fetched);
-      await app.store.save();
+  const commitCurrent = (raw: string): boolean => {
+    const parsed = parseCurrentValue(raw, lastValidMax);
+    if (parsed === null) {
+      const limit = chargesLimit(lastValidMax);
+      const text = raw.trim();
+      errorText.textContent =
+        !text || !/^\d+$/.test(text)
+          ? `Введите целое число от 0 до ${limit}`
+          : `Не более ${limit} зарядов`;
+      return false;
     }
-  }
+    lastValidCurrent = parsed;
+    errorText.textContent = "";
+    app.store.setCharacterItemChargesCurrent(
+      characterName,
+      instance.id,
+      parsed,
+    );
+    currentDisplay.textContent = chargesDisplay(lastValidCurrent, lastValidMax);
+    notify();
+    return true;
+  };
 
-  modal.body.replaceChildren();
-  if (blocks.length) {
-    modal.body.append(
-      renderBlocks(blocks, {
-        onCreature: (path) => {
-          modal.close();
-          app.openCreature(path);
-        },
-        onItem: (id) => {
-          modal.close();
-          app.openItem(id);
-        },
-      }),
-    );
-  } else {
-    modal.body.append(
-      h("p", {
-        class: "empty",
-        textContent: "Не удалось загрузить описание. Проверьте подключение к dnd.su.",
-      }),
-    );
-  }
+  currentInput.value = String(lastValidCurrent);
+
+  maxInput.addEventListener("input", () => {
+    const parsed = parseMaxValue(maxInput.value);
+    if (parsed === null) {
+      errorText.textContent = "Максимум: целое число от 1 до 99 или пусто";
+      return;
+    }
+    errorText.textContent = "";
+    lastValidMax = parsed;
+    updateInfo();
+    app.store.setCharacterItemChargesMax(characterName, instance.id, parsed);
+    const updated = app.store.getCharacterItem(characterName, instance.id);
+    lastValidCurrent = updated ? updated.chargesCurrent : Math.min(lastValidCurrent, chargesLimit(parsed));
+    const raw = currentInput.value.trim();
+    const rawValue = parseCurrentValue(raw, lastValidMax);
+    if (rawValue === null || rawValue > chargesLimit(lastValidMax)) {
+      currentInput.value = String(lastValidCurrent);
+    } else {
+      lastValidCurrent = rawValue;
+    }
+    currentDisplay.textContent = chargesDisplay(lastValidCurrent, lastValidMax);
+    notify();
+  });
+
+  currentInput.addEventListener("input", () => {
+    commitCurrent(currentInput.value);
+  });
+
+  const step = (delta: number): void => {
+    const limit = chargesLimit(lastValidMax);
+    const parsed = parseCurrentValue(currentInput.value, lastValidMax);
+    const base = parsed !== null ? parsed : lastValidCurrent;
+    const next = Math.max(0, Math.min(limit, base + delta));
+    currentInput.value = String(next);
+    lastValidCurrent = next;
+    errorText.textContent = "";
+    app.store.setCharacterItemChargesCurrent(characterName, instance.id, next);
+    currentDisplay.textContent = chargesDisplay(lastValidCurrent, lastValidMax);
+    notify();
+  };
+  minus.addEventListener("click", () => step(-1));
+  plus.addEventListener("click", () => step(1));
+
+  updateInfo();
+  updateDisplay();
+  modal.body.append(
+    maxRow,
+    h("p", {
+      class: "hint",
+      textContent: "Пусто или 0 — максимум не указан",
+    }),
+    h("div", { class: "divider" }),
+    h("p", { class: "eyebrow", textContent: "Текущее количество зарядов" }),
+    controls,
+    currentDisplay,
+    errorText,
+  );
 }
 
 // ---------- Добавление заклинания ----------
 
 async function addSpell(app: App, characterName: string): Promise<void> {
-  const modal = openModal("Добавить заклинание");
-  const input = h("input", { class: "input", type: "search", placeholder: "Поиск заклинания…" });
-  const list = h("div", { class: "list" });
-  modal.body.append(input, list);
-  modal.body.append(h("p", { class: "muted", textContent: "Загрузка каталога dnd.su…" }));
+  const modal = openModal("Добавить заклинание", { layout: "full" });
+  modal.body.append(
+    h("p", { class: "eyebrow", textContent: "Библиотека заклинаний" }),
+  );
+  const input = h("input", {
+    class: "input",
+    type: "search",
+    placeholder: "Поиск заклинания…",
+    "aria-label": "Поиск заклинания",
+  });
+  const status = h("p", {
+    class: "muted small",
+    textContent: "Загрузка заклинаний с dnd.su…",
+  });
+  modal.body.append(input, status);
 
-  const [ok, spells] = await fetchSpells();
-  if (!ok) {
+  const filterHead = h("div", { class: "row row--between", style: { margin: "8px 0 4px" } });
+  filterHead.append(
+    h("p", { class: "eyebrow", textContent: "Фильтр по уровню" }),
+  );
+  const filterToggle = h("button", {
+    class: "btn btn--secondary btn--sm",
+    textContent: searchFiltersCollapsed ? "Фильтры" : "Скрыть фильтры",
+  });
+  filterHead.append(filterToggle);
+  const filterPanel = h("div", { class: "chips" });
+  filterPanel.style.display = searchFiltersCollapsed ? "none" : "flex";
+  filterToggle.addEventListener("click", () => {
+    searchFiltersCollapsed = !searchFiltersCollapsed;
+    filterPanel.style.display = searchFiltersCollapsed ? "none" : "flex";
+    filterToggle.textContent = searchFiltersCollapsed
+      ? "Фильтры"
+      : "Скрыть фильтры";
+  });
+  const list = h("div", { class: "list", style: { marginTop: "8px" } });
+  modal.body.append(filterHead, filterPanel, list);
+
+  const [ok, spells] = await getSpellsCatalog();
+  if (!ok || !spells.length) {
+    status.textContent = "";
     list.replaceChildren();
     list.append(
       h("p", {
@@ -734,54 +1030,157 @@ async function addSpell(app: App, characterName: string): Promise<void> {
     return;
   }
 
-  const renderResults = (query: string): void => {
-    const trimmed = query.trim();
-    const found = trimmed ? searchSpells(spells, trimmed).slice(0, 60) : spells.slice(0, 60);
-    list.replaceChildren();
-    if (!found.length) {
-      list.append(h("p", { class: "empty", textContent: "Ничего не найдено." }));
-      return;
+  const selectedSections = (): Set<string> =>
+    searchAllSelected ? new Set() : searchSelectedSections;
+
+  const refreshResults = (): void => {
+    const query = input.value.trim();
+    let found: Spell[];
+    if (query) {
+      found = filterSpells(
+        searchSpells(spells, query),
+        selectedSections(),
+      );
+    } else {
+      found = filterSpells(
+        [...spells].sort((a, b) =>
+          a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+        ),
+        selectedSections(),
+      );
     }
+    if (query) {
+      status.textContent = found.length
+        ? `Найдено: ${found.length}`
+        : "Ничего не найдено";
+    } else if (searchAllSelected) {
+      status.textContent = `Загружено заклинаний: ${spells.length}. Начните вводить название.`;
+    } else {
+      status.textContent = `Показано заклинаний: ${found.length}`;
+    }
+    list.replaceChildren();
     for (const spell of found) {
       const card = h("button", { class: "card" });
       const main = h("div", { class: "card__main" });
       main.append(h("div", { class: "card__title", textContent: spell.displayText }));
       card.append(main);
-      card.addEventListener("click", () => {
-        app.store.addSpell(characterName, spell);
-        modal.close();
-        app.refresh();
-      });
+      card.addEventListener("click", () =>
+        openSpellPreview(app, modal, characterName, spell),
+      );
       list.append(card);
     }
   };
-  input.addEventListener("input", () => renderResults(input.value));
-  renderResults("");
-}
 
-// ---------- Детали предмета персонажа ----------
-
-function openItemDetails(
-  app: App,
-  characterName: string,
-  instance: CharacterItem,
-): void {
-  const name = app.store.characterItemDisplayName(characterName, instance);
-  const modal = openModal(name);
-  const record = app.store.getMagicItem(instance.itemId);
-
-  if (record && record.blocks && record.blocks.length) {
-    modal.body.append(
-      renderBlocks(record.blocks, {
-        onItem: (id) => {
-          modal.close();
-          app.openItem(id);
-        },
-        onCreature: (path) => {
-          modal.close();
-          app.openCreature(path);
-        },
+  const rebuildChips = (): void => {
+    filterPanel.replaceChildren();
+    filterPanel.append(
+      filterChip("Все", searchAllSelected, () => {
+        searchAllSelected = true;
+        searchSelectedSections.clear();
+        rebuildChips();
+        refreshResults();
       }),
     );
-  }
+    const reset = h("button", { class: "btn--chip", textContent: "Сбросить" });
+    reset.addEventListener("click", () => {
+      searchAllSelected = true;
+      searchSelectedSections.clear();
+      rebuildChips();
+      refreshResults();
+    });
+    filterPanel.append(reset);
+    for (const section of allSections()) {
+      const chip = filterChip(section, searchSelectedSections.has(section), () => {
+        if (searchSelectedSections.has(section)) {
+          searchSelectedSections.delete(section);
+        } else {
+          searchSelectedSections.add(section);
+        }
+        searchAllSelected = searchSelectedSections.size === 0;
+        rebuildChips();
+        refreshResults();
+      });
+      filterPanel.append(chip);
+    }
+  };
+
+  input.addEventListener("input", refreshResults);
+  rebuildChips();
+  refreshResults();
 }
+
+function openSpellPreview(
+  app: App,
+  parentModal: ReturnType<typeof openModal>,
+  characterName: string,
+  spell: Spell,
+): void {
+  const modal = openModal(spell.name);
+  const bodyHost = h("div");
+  bodyHost.append(h("p", { class: "muted", textContent: "Загрузка описания…" }));
+  const actionsHost = h("div", { style: { marginTop: "12px" } });
+  modal.body.append(
+    h("p", {
+      class: "eyebrow",
+      textContent: spell.displayText,
+    }),
+    bodyHost,
+    actionsHost,
+  );
+  let blocks: ReturnType<typeof app.store.getDescription> = [];
+
+  const addToBook = (): void => {
+    if (!app.store.hasSpell(characterName, spell)) {
+      app.store.addSpell(characterName, spell);
+      if (blocks.length) {
+        app.store.setDescription(spell, blocks);
+        void app.store.save();
+        void ensureCreatureLinks(app, Object.keys(creatureLinks(blocks)));
+      }
+    }
+    modal.close("programmatic");
+    parentModal.close("programmatic");
+    app.refresh({ preserveScroll: true });
+  };
+
+  void (async () => {
+    blocks = app.store.getDescription(spell);
+    if (!blocks.length) {
+      let link = spell.link.trim();
+      if (!link) {
+        link = linkForSpellName(spell.name);
+        if (link) spell.link = link;
+      }
+      if (link) {
+        const [ok, fetched] = await fetchSpellDescription(link);
+        if (ok) blocks = fetched;
+      }
+    }
+    bodyHost.replaceChildren();
+    if (blocks.length) {
+      bodyHost.append(renderBlocks(blocks, descriptionHandlers(app)));
+    } else {
+      bodyHost.append(
+        h("p", {
+          class: "empty",
+          textContent: "Не удалось загрузить описание. Проверьте подключение.",
+        }),
+      );
+    }
+    actionsHost.replaceChildren();
+    if (app.store.hasSpell(characterName, spell)) {
+      actionsHost.append(
+        h("p", { class: "muted", textContent: "Заклинание уже добавлено" }),
+      );
+    } else {
+      const addButton = h("button", {
+        class: "btn btn--block",
+        textContent: "Добавить в книгу",
+      });
+      addButton.addEventListener("click", addToBook);
+      actionsHost.append(addButton);
+    }
+  })();
+}
+
+

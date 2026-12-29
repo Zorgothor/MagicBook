@@ -1,17 +1,60 @@
 /** Оболочка приложения: книжная рамка, шапка, меню разделов, переключение. */
 
 import { Store } from "../core/store";
-import { checkInternet } from "../net/spellsApi";
+import type { Spell } from "../core/spells";
+import { creatureLinks, creaturePath, itemId, spellPath } from "../core/description";
+import {
+  cachedSpells,
+  fetchSpellDescription,
+  getSpellsCatalog,
+  linkForSpellName,
+} from "../net/spellsApi";
 import { APP_VERSION } from "../version";
+import {
+  fetchLatestRelease,
+  isNewerVersion,
+  releaseNotes,
+} from "../net/updateService";
 import { createBackup, saveBackupFile } from "../backup/export";
 import { parseBackupText, restoreBackup } from "../backup/import";
 import { h, query, ornament, type Child } from "../ui/dom";
 import { icon, type IconName } from "../ui/icons";
-import { openModal, confirmModal, type Modal } from "../ui/modal";
-import { renderMagicBook } from "./sections/magicBook";
-import { renderBestiary } from "./sections/bestiary";
-import { renderMagicItems } from "./sections/magicItems";
-import { renderDmTools } from "./sections/dmTools";
+import {
+  closeTopModal,
+  confirmModal,
+  openModal,
+  type Modal,
+  type ModalCloseReason,
+} from "../ui/modal";
+import {
+  ensureCreatureLinks,
+  openCardDescriptor,
+  type CardDescriptor,
+  type CardOpenOptions,
+} from "./descriptionCards";
+import {
+  backToShelf,
+  captureMagicBookState,
+  renderMagicBook,
+  restoreMagicBookState,
+} from "./sections/magicBook";
+import {
+  captureBestiaryState,
+  renderBestiary,
+  restoreBestiaryState,
+} from "./sections/bestiary";
+import {
+  captureMagicItemsState,
+  renderMagicItems,
+  restoreMagicItemsState,
+} from "./sections/magicItems";
+import {
+  captureDmToolsState,
+  dmToolsHandleBack,
+  openDmScene,
+  renderDmTools,
+  restoreDmToolsState,
+} from "./sections/dmTools";
 
 export type SectionKey = "magic-book" | "bestiary" | "magic-items" | "dm-tools";
 
@@ -29,25 +72,46 @@ const RENDERERS: Record<SectionKey, (app: App) => HTMLElement> = {
   "dm-tools": renderDmTools,
 };
 
+interface NavigationContext {
+  section: SectionKey;
+  sectionState: unknown;
+  contentScrollTop: number;
+  card: { descriptor: CardDescriptor; scrollTop: number } | null;
+}
+
+interface ActiveCard {
+  token: object;
+  descriptor: CardDescriptor;
+  body: HTMLElement;
+  close: (reason?: ModalCloseReason) => void;
+}
+
 export class App {
   store: Store;
   current: SectionKey = "magic-book";
   statusText = "Проверка связи…";
   statusError = false;
 
-  // Отложенные переходы между разделами (ссылки внутри описаний).
+  // Отложенные переходы между разделами.
   pendingCreature: string | null = null;
   pendingItem: string | null = null;
   pendingSpell: string | null = null;
   pendingScene: string | null = null;
   pendingAssignCharacter: string | null = null;
   pendingCharacterItems: string | null = null;
+  pendingBestiaryLink: string | null = null;
+  pendingBestiaryFocus: string | null = null;
 
   private content: HTMLElement;
   private sectionMenu: HTMLElement | null = null;
   private menuButton: HTMLButtonElement;
   private navChips: Map<SectionKey, HTMLButtonElement>;
   private settingsModal: Modal | null = null;
+  private activeCard: ActiveCard | null = null;
+  private navigationStack: NavigationContext[] = [];
+  private sectionScroll = new Map<SectionKey, number>();
+  private descriptionsRefreshed = false;
+  private updateChecked = false;
 
   constructor(store: Store) {
     this.store = store;
@@ -93,33 +157,182 @@ export class App {
     frame.append(page);
     root.append(frame);
 
-    this.show("magic-book");
-    void this.checkConnection();
+    this.showSection("magic-book", true);
+    this.installBackHandler();
+    void this.loadCatalogAndCheckConnection();
   }
 
-  private async checkConnection(): Promise<void> {
-    const online = await checkInternet(5);
-    this.statusError = !online;
-    this.statusText = online ? "● Онлайн" : "● Не удалось подключиться к dnd.su";
-    this.refresh();
+  private async loadCatalogAndCheckConnection(): Promise<void> {
+    const [ok, spells] = await getSpellsCatalog(false, 6);
+    this.statusError = !ok;
+    this.statusText = ok ? "● Онлайн" : "● Не удалось подключиться к dnd.su";
+    if (spells.length) {
+      await this.applyCatalogToSaved(spells);
+    }
+    this.updateStatusViews();
+    void this.checkForUpdates(false);
   }
 
+  private updateStatusViews(): void {
+    for (const element of this.content.querySelectorAll<HTMLElement>(".status")) {
+      element.textContent = this.statusText;
+      element.classList.toggle("is-error", this.statusError);
+    }
+  }
+
+  private getCatalogCache(): Spell[] {
+    return cachedSpells() ?? [];
+  }
+
+  private async applyCatalogToSaved(_spells: Spell[]): Promise<void> {
+    let changed = false;
+    for (const character of this.store.characters) {
+      for (const spell of character.spells) {
+        if (!spell.link.trim()) {
+          const link = linkForSpellName(spell.name);
+          if (link) {
+            spell.link = link;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) await this.store.save();
+    await this.refreshSavedDescriptions();
+    await this.ensureStoredCreatures();
+  }
+
+  private async refreshSavedDescriptions(): Promise<void> {
+    if (this.descriptionsRefreshed) return;
+    this.descriptionsRefreshed = true;
+    const catalog = this.getCatalogCache();
+    if (!catalog.length) return;
+    const saved = new Map<string, Spell>();
+    for (const character of this.store.characters) {
+      for (const spell of character.spells) {
+        const link = spell.link.trim() || linkForSpellName(spell.name);
+        if (link && !saved.has(link)) {
+          spell.link = spell.link.trim() || link;
+          saved.set(link, spell);
+        }
+      }
+    }
+    if (!saved.size) return;
+    let changed = false;
+    const creaturePaths = new Set<string>();
+    for (const [link, spell] of saved) {
+      const [ok, blocks] = await fetchSpellDescription(link);
+      if (ok && blocks.length && this.store.isSpellOwned(spell)) {
+        this.store.setDescription(spell, blocks);
+        changed = true;
+        for (const path of Object.keys(creatureLinks(blocks))) {
+          creaturePaths.add(path);
+        }
+      }
+    }
+    if (changed) await this.store.save();
+    if (creaturePaths.size) {
+      void ensureCreatureLinks(this, [...creaturePaths]);
+    }
+  }
+
+  private async ensureStoredCreatures(): Promise<void> {
+    const paths = new Set<string>();
+    for (const blocks of Object.values(this.store.descriptions)) {
+      for (const path of Object.keys(creatureLinks(blocks))) paths.add(path);
+    }
+    if (paths.size) void ensureCreatureLinks(this, [...paths]);
+  }
+
+  private installBackHandler(): void {
+    if (typeof window === "undefined" || typeof history === "undefined") return;
+    try {
+      history.pushState({ magicbook: true }, "", window.location.href);
+    } catch {
+      return;
+    }
+    window.addEventListener("popstate", () => {
+      if (this.handleBack()) {
+        try {
+          history.pushState({ magicbook: true }, "", window.location.href);
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }
+
+  private handleBack(): boolean {
+    if (closeTopModal("user")) return true;
+    if (this.current === "bestiary" && this.pendingScene) {
+      const sceneId = this.pendingScene;
+      this.pendingScene = null;
+      openDmScene(this, sceneId);
+      return true;
+    }
+    if (!this.activeCard && this.navigationStack.length > 0) {
+      this.restorePreviousContext();
+      return true;
+    }
+    if (this.current === "dm-tools" && dmToolsHandleBack(this)) return true;
+    if (this.current !== "magic-book") {
+      this.show("magic-book");
+      return true;
+    }
+    if (backToShelf(this)) return true;
+    return false;
+  }
+
+  /** Ручной переход по меню разделов. */
   show(key: SectionKey): void {
     this.closeSectionMenu();
+    this.navigationStack = [];
+    if (this.current === "magic-items" && key !== "magic-items") {
+      this.pendingAssignCharacter = null;
+    }
+    if (this.current === "bestiary" && key !== "bestiary" && this.pendingScene) {
+      this.pendingScene = null;
+    }
+    const previousScroll = this.content.scrollTop;
+    if (this.current !== key) {
+      this.sectionScroll.set(this.current, previousScroll);
+    }
+    const targetScroll =
+      key === this.current
+        ? previousScroll
+        : (this.sectionScroll.get(key) ?? 0);
     this.current = key;
-    this.render();
+    this.render({ resetScroll: false });
+    this.content.scrollTop = targetScroll;
   }
 
-  refresh(): void {
-    this.render();
+  private showSection(key: SectionKey, resetScroll: boolean): void {
+    this.closeSectionMenu();
+    this.current = key;
+    this.render({ resetScroll });
   }
 
-  private render(): void {
+  refresh(opts: { preserveScroll?: boolean } = {}): void {
+    this.render({
+      resetScroll: !opts.preserveScroll,
+      preserveScroll: Boolean(opts.preserveScroll),
+    });
+  }
+
+  private render(
+    opts: { resetScroll?: boolean; preserveScroll?: boolean } = {},
+  ): void {
+    const previousScroll = this.content.scrollTop;
     this.content.replaceChildren();
     const renderer = RENDERERS[this.current];
     this.content.append(renderer(this));
     this.syncChips();
-    window.scrollTo(0, 0);
+    if (opts.resetScroll) {
+      this.content.scrollTop = 0;
+      window.scrollTo(0, 0);
+    } else if (opts.preserveScroll) {
+      this.content.scrollTop = previousScroll;
+    }
   }
 
   private syncChips(): void {
@@ -157,24 +370,193 @@ export class App {
     }
   }
 
-  openCreature(path: string): void {
-    this.pendingCreature = path;
-    this.show("bestiary");
+  // ---------- Навигация и контекст переходов ----------
+
+  registerActiveCard(
+    token: object,
+    descriptor: CardDescriptor,
+    body: HTMLElement,
+    close: (reason?: ModalCloseReason) => void,
+  ): void {
+    this.activeCard = { token, descriptor, body, close };
   }
 
-  openItem(id: string): void {
-    this.pendingItem = id;
-    this.show("magic-items");
+  clearActiveCard(token: object): void {
+    if (this.activeCard && this.activeCard.token === token) {
+      this.activeCard = null;
+    }
   }
 
-  openSpell(path: string): void {
-    this.pendingSpell = path;
-    this.show("magic-book");
+  private captureSectionState(section: SectionKey): unknown {
+    switch (section) {
+      case "magic-book":
+        return captureMagicBookState();
+      case "bestiary":
+        return captureBestiaryState();
+      case "magic-items":
+        return captureMagicItemsState();
+      case "dm-tools":
+        return captureDmToolsState();
+    }
+  }
+
+  private restoreSectionState(section: SectionKey, state: unknown): void {
+    switch (section) {
+      case "magic-book":
+        restoreMagicBookState(state as ReturnType<typeof captureMagicBookState>);
+        break;
+      case "bestiary":
+        restoreBestiaryState(state as ReturnType<typeof captureBestiaryState>);
+        break;
+      case "magic-items":
+        restoreMagicItemsState(state as ReturnType<typeof captureMagicItemsState>);
+        break;
+      case "dm-tools":
+        restoreDmToolsState(state as ReturnType<typeof captureDmToolsState>);
+        break;
+    }
+  }
+
+  private captureContext(): NavigationContext {
+    return {
+      section: this.current,
+      sectionState: this.captureSectionState(this.current),
+      contentScrollTop: this.content.scrollTop,
+      card: this.activeCard
+        ? {
+            descriptor: this.activeCard.descriptor,
+            scrollTop: this.activeCard.body.scrollTop,
+          }
+        : null,
+    };
+  }
+
+  private beginNavigation(): void {
+    if (!this.activeCard) return;
+    this.navigationStack.push(this.captureContext());
+    this.activeCard.close("programmatic");
+  }
+
+  restorePreviousContext(): void {
+    const context = this.navigationStack.pop();
+    if (!context) return;
+    this.restoreSectionState(context.section, context.sectionState);
+    this.current = context.section;
+    this.closeSectionMenu();
+    this.render({ resetScroll: false });
+    this.content.scrollTop = context.contentScrollTop;
+    if (context.card) {
+      openCardDescriptor(this, context.card.descriptor, {
+        restoreScrollTop: context.card.scrollTop,
+      });
+    }
+  }
+
+  openCard(descriptor: CardDescriptor, opts: CardOpenOptions = {}): Modal {
+    return openCardDescriptor(this, descriptor, opts);
+  }
+
+  openCreature(path: string, name?: string): void {
+    const key = creaturePath(path) || String(path ?? "").trim();
+    if (!key) return;
+    this.beginNavigation();
+    this.pendingCreature = key;
+    if (this.current !== "bestiary") {
+      this.showSection("bestiary", true);
+    }
+    this.pendingCreature = null;
+    this.openCard({ kind: "creature", path: key, name });
+  }
+
+  openItem(id: string, title?: string): void {
+    const key = itemId(id) || String(id ?? "").trim();
+    if (!key) return;
+    this.beginNavigation();
+    this.pendingItem = key;
+    if (this.current !== "magic-items") {
+      this.showSection("magic-items", true);
+    }
+    this.pendingItem = null;
+    this.openCard({ kind: "item", id: key, title });
+  }
+
+  openSpell(path: string, name?: string): void {
+    const key = spellPath(path) || String(path ?? "").trim();
+    if (!key) return;
+    this.beginNavigation();
+    this.pendingSpell = key;
+    if (this.current !== "magic-book") {
+      this.showSection("magic-book", true);
+    }
+    this.pendingSpell = null;
+    this.openCard({ kind: "spell", path: key, name });
+  }
+
+  openBestiaryLink(href: string): void {
+    const value = String(href ?? "").trim();
+    if (!value) return;
+    this.beginNavigation();
+    this.pendingBestiaryLink = value;
+    this.showSection("bestiary", true);
   }
 
   openCharacterItems(name: string): void {
+    this.closeSectionMenu();
+    this.navigationStack = [];
     this.pendingCharacterItems = name;
-    this.show("magic-book");
+    this.current = "magic-book";
+    this.render({ resetScroll: true });
+  }
+
+  // ---------- Проверка обновлений ----------
+
+  async checkForUpdates(force = false): Promise<void> {
+    if (this.updateChecked && !force) return;
+    this.updateChecked = true;
+    const release = await fetchLatestRelease();
+    if (!release || !isNewerVersion(APP_VERSION, release.tag)) return;
+    this.showUpdateDialog(release);
+  }
+
+  private showUpdateDialog(release: {
+    tag: string;
+    version: string;
+    body: string;
+    htmlUrl: string;
+  }): void {
+    const modal = openModal("Доступно обновление");
+    modal.body.append(
+      h("p", {
+        class: "small muted",
+        style: { margin: "0 0 4px" },
+        textContent: `Установлена версия ${APP_VERSION}`,
+      }),
+      h("p", {
+        class: "title title--md",
+        style: { margin: "0 0 6px" },
+        textContent: `Доступна версия ${release.version}`,
+      }),
+    );
+    const notes = releaseNotes(release.body);
+    if (notes) {
+      modal.body.append(
+        h("p", { class: "eyebrow", textContent: "Что нового" }),
+        h("p", {
+          class: "desc__p",
+          style: { whiteSpace: "pre-line" },
+          textContent: notes,
+        }),
+      );
+    }
+    const later = h("button", { class: "btn btn--ghost", textContent: "Позже" });
+    const open = h("button", { class: "btn", textContent: "Страница релиза" });
+    later.addEventListener("click", () => modal.close("user"));
+    open.addEventListener("click", () => {
+      modal.close("user");
+      window.open(release.htmlUrl, "_blank", "noopener,noreferrer");
+    });
+    const footer = h("div", { class: "modal__footer" }, later, open);
+    modal.body.parentElement!.append(footer);
   }
 
   // ---------- Настройки ----------
@@ -194,9 +576,25 @@ export class App {
     infoMain.append(
       h("div", { class: "card__title", textContent: "MagicBook" }),
       h("div", { class: "card__sub", textContent: `Версия ${APP_VERSION}` }),
+      h("div", {
+        class: "small faint",
+        style: { marginTop: "4px" },
+        textContent: "Книга заклинаний, бестиарий и боевые сцены.",
+      }),
     );
     info.append(infoMain);
     body.append(info);
+
+    const updateButton = h("button", {
+      class: "btn btn--block",
+      textContent: "Проверить обновления",
+    });
+    updateButton.addEventListener("click", () => {
+      this.settingsModal?.close("user");
+      this.settingsModal = null;
+      void this.checkForUpdates(true);
+    });
+    body.append(updateButton, h("div", { style: { height: "12px" } }));
 
     body.append(
       h("div", {
@@ -276,9 +674,15 @@ export class App {
     input.click();
   }
 
+  showToast(message: string): void {
+    if (typeof document === "undefined") return;
+    const toast = h("div", { class: "toast", textContent: message });
+    document.body.append(toast);
+    setTimeout(() => toast.remove(), 2600);
+  }
+
   private toast(message: string): void {
-    const modal = openModal("MagicBook");
-    modal.body.append(h("p", { class: "desc__p", textContent: message }));
+    this.showToast(message);
   }
 }
 
