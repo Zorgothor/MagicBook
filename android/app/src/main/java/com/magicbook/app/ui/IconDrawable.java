@@ -132,6 +132,11 @@ public final class IconDrawable extends Drawable {
                         12 + (float) (8.7 * Math.cos(a)),
                         12 + (float) (8.7 * Math.sin(a)));
             }
+        } else if ("menu".equals(name)) {
+            paint.setStrokeWidth(2.0f);
+            line(canvas, paint, 5, 7, 19, 7);
+            line(canvas, paint, 5, 12, 19, 12);
+            line(canvas, paint, 5, 17, 19, 17);
         } else if ("book".equals(name)) {
             line(canvas, paint, 4.2f, 5, 4.2f, 19);
             line(canvas, paint, 19.8f, 5, 19.8f, 19);
@@ -267,6 +272,11 @@ public final class IconDrawable extends Drawable {
             arc(canvas, paint, 3.5f, 6, 20.5f, 18, 200, 140);
             arc(canvas, paint, 3.5f, 6, 20.5f, 18, 20, 140);
             circle(canvas, paint, 12, 12, 2.7f);
+        } else if ("tab".equals(name)) {
+            line(canvas, paint, 4.5f, 9, 18.5f, 9);
+            line(canvas, paint, 15, 5.5f, 18.5f, 9, 15, 12.5f);
+            line(canvas, paint, 19.5f, 15, 5.5f, 15);
+            line(canvas, paint, 9, 11.5f, 5.5f, 15, 9, 18.5f);
         } else {
             poly(canvas, paint, 12, 4, 18, 12, 12, 20, 6, 12);
         }

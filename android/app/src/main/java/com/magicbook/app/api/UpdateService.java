@@ -15,6 +15,7 @@ import org.json.JSONObject;
 public final class UpdateService {
     public static final String API_URL =
             "https://api.github.com/repos/Zorgothor/MagicBook/releases/latest";
+    public static final String SUMMARY_MARKER = "<!-- app-summary-end -->";
 
     public static final class Asset {
         public final String name;
@@ -46,6 +47,16 @@ public final class UpdateService {
     }
 
     private UpdateService() {
+    }
+
+    /** Короткий текст для окна обновления из тела релиза GitHub. */
+    public static String releaseNotes(String body) {
+        String text = body == null ? "" : body.trim();
+        int marker = text.indexOf(SUMMARY_MARKER);
+        if (marker >= 0) {
+            text = text.substring(0, marker).trim();
+        }
+        return text;
     }
 
     public static int[] parseVersion(String value) {

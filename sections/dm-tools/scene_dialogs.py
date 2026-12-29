@@ -4,7 +4,7 @@ import tkinter as tk
 
 import theme
 from scene_model import *
-from scene_model import _scene_int, _base_creature_name
+from scene_model import _scene_int
 
 
 class SceneDialogsMixin:
@@ -560,13 +560,3 @@ class SceneDialogsMixin:
                 "Существо добавлено в сцену «{}».".format(
                     scene.get("name") or "Боевая сцена"),
             )
-
-
-def build(parent, manager=None, on_pick_creature=None):
-    """Создаёт страницу раздела внутри переданного контейнера."""
-    if manager is None:
-        from characters import CharacterManager
-        manager = CharacterManager()
-    section = DmToolsSection(parent, manager, on_pick_creature)
-    parent.dm_tools_section = section
-    return section.cover

@@ -9,17 +9,13 @@ import bestiary_api
 import bestiary_links
 import theme
 from creature_window import CreatureWindow
-from description_view import DescriptionView
+from filters import MultiFilter
 
 TITLE = "Бестиарий"
 LOADING_TEXT = "Загрузка бестиария с dnd.su…"
 ONLINE_TEXT = "● Онлайн"
 ERROR_TEXT = bestiary_api.CONNECTION_ERROR_TEXT
 
-ALL_TEXT = "Все"
-
-
-from filters import MultiFilter
 
 class BestiarySection:
     def __init__(self, parent):

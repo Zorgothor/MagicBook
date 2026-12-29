@@ -251,19 +251,7 @@ public final class BestiaryApi {
     }
 
     public static String normalizeName(String value) {
-        String lower = value == null ? "" : value.toLowerCase(Locale.ROOT).replace('ё', 'е');
-        int start = 0;
-        while (start < lower.length()) {
-            char symbol = lower.charAt(start);
-            boolean allowed = (symbol >= '0' && symbol <= '9')
-                    || (symbol >= 'a' && symbol <= 'z')
-                    || (symbol >= 'а' && symbol <= 'я');
-            if (allowed) {
-                break;
-            }
-            start++;
-        }
-        return lower.substring(start);
+        return com.magicbook.app.SearchUtils.normalizeName(value);
     }
 
     private static void parseOptions(String page, Pattern pattern,

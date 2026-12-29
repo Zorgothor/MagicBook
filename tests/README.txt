@@ -18,6 +18,13 @@ Python, устанавливать ничего не нужно (нужен Pyth
   python tests\sections_test.py    разделы приложения и переключение между ними
   python tests\scenes_test.py      боевые сцены и нумерация одинаковых существ
   python tests\bestiary_test.py    бестиарий dnd.su: список, фильтры, карточка (нужна сеть)
+  python tests\common_layer_test.py  общий слой common/: расположение и переиспользование сервисов
+  python tests\domain_units_test.py  модульные тесты доменной логики (офлайн)
+  python tests\cross_section_test.py связка разделов: существо из Бестиария в боевую сцену
+  python tests\magic_items_test.py  магические предметы: API, поиск, фильтры, карточка (офлайн)
+  python tests\character_items_test.py  магические предметы персонажа: экземпляры, нумерация, заряды, UI
+  python tests\item_charges_test.py  заряды предметов: парсер описаний, хранение, ручные переопределения
+  python tests\magic_items_live_test.py  магические предметы: живой каталог dnd.su (нужна сеть)
 
 Собранное приложение:
   python tests\exe_smoke.py        запускает MagicBook.exe и снимает скриншот
@@ -25,6 +32,7 @@ Python, устанавливать ничего не нужно (нужен Pyth
 Android:
   python tests\run_core_test.py    JVM-тесты core-классов (нужны javac и java)
   python tests\test_android.py     сквозной тест на эмуляторе (adb + запущенный AVD)
+  python tests\android_magic_items_test.py  UI-тест магических предметов и зарядов на эмуляторе
   python tests\make_seed.py        заново скачать данные для сквозного теста
 
 Что где лежит:

@@ -14,7 +14,6 @@ from description import (
     BLOCK_PARAM,
     BLOCK_TABLE,
     blocks_to_text,
-    roll_dice,
     roll_dice_details,
     split_dice_runs,
 )
@@ -36,7 +35,7 @@ class WrappedText(tk.Text):
     """Текстовый блок, который сам подстраивает высоту под перенос строк."""
 
     def __init__(self, master, runs, on_creature=None, on_bestiary=None,
-                 on_spell=None, **kwargs):
+                 on_spell=None, on_item=None, **kwargs):
         super().__init__(
             master,
             wrap="word",
@@ -66,9 +65,11 @@ class WrappedText(tk.Text):
         self._on_creature = on_creature
         self._on_bestiary = on_bestiary
         self._on_spell = on_spell
+        self._on_item = on_item
         self._creature_tags = set()
         self._bestiary_tags = set()
         self._spell_tags = set()
+        self._item_tags = set()
         self.tag_configure("b", font=FONT_BODY_BOLD)
         self.tag_configure("i", font=FONT_BODY_ITALIC)
         self.tag_configure("bi", font=FONT_BODY_BOLD_ITALIC)
@@ -173,6 +174,17 @@ class WrappedText(tk.Text):
                       lambda event, p=path, n=name: self._click_spell(p, n))
         return tag
 
+    def _prepare_item(self, path, name=""):
+        """Готовит тег ссылки на магический предмет: подчёркивание и клик."""
+        tag = "item:" + path
+        if tag in self._item_tags:
+            return tag
+        self._item_tags.add(tag)
+        self.tag_configure(tag, underline=True, foreground=theme.ACCENT)
+        self.tag_bind(tag, "<Button-1>",
+                      lambda event, p=path, n=name: self._click_item(p, n))
+        return tag
+
     def _click_creature(self, path):
         if callable(self._on_creature):
             self._on_creature(path)
@@ -181,6 +193,11 @@ class WrappedText(tk.Text):
     def _click_spell(self, path, text=""):
         if callable(self._on_spell):
             self._on_spell(path, text)
+        return "break"
+
+    def _click_item(self, path, text=""):
+        if callable(self._on_item):
+            self._on_item(path, text)
         return "break"
 
     def _click_bestiary(self, href):
@@ -197,6 +214,7 @@ class WrappedText(tk.Text):
         target = next(
             (tag for tag in tags
              if tag.startswith("creature:") or tag.startswith("spell:")
+             or tag.startswith("item:")
              or tag.startswith("dice:")),
             None,
         )
@@ -277,6 +295,10 @@ class WrappedText(tk.Text):
         if spell and callable(self._on_spell):
             tags.append(self._prepare_spell(
                 spell, str(run.get("text") or "").strip()))
+        item = str(run.get("item") or "").strip()
+        if item and callable(self._on_item):
+            tags.append(self._prepare_item(
+                item, str(run.get("text") or "").strip()))
         bestiary = str(run.get("bestiary") or "").strip()
         if bestiary:
             tags.append(self._prepare_bestiary(bestiary))
@@ -408,6 +430,7 @@ class DescriptionView(tk.Frame):
         self._on_creature = None
         self._on_bestiary = None
         self._on_spell = None
+        self._on_item = None
         self._copy_bind_root = self.winfo_toplevel()
         self._copy_bind_id = self._copy_bind_root.bind(
             "<Control-KeyPress>", self._copy_selected_text, add="+"
@@ -590,6 +613,7 @@ class DescriptionView(tk.Frame):
             on_creature=self._on_creature,
             on_bestiary=self._on_bestiary,
             on_spell=self._on_spell,
+            on_item=self._on_item,
         )
         widget.pack(fill="x", padx=(self.pad + inset, self.pad), pady=(top, bottom))
         self._texts.append(widget)
@@ -628,6 +652,10 @@ class DescriptionView(tk.Frame):
     def set_spell_handler(self, handler):
         """Обработчик клика по ссылке на заклинание."""
         self._on_spell = handler
+
+    def set_item_handler(self, handler):
+        """Обработчик клика по ссылке на магический предмет."""
+        self._on_item = handler
 
     def set_message(self, text):
         self._message = str(text or "")

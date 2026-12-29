@@ -29,8 +29,9 @@ CLASSES = os.path.join(BUILD, 'classes')
 APP_FILES = ['data/Spell.java', 'data/Store.java', 'api/DndApi.java',
              'DescriptionBlock.java', 'Run.java', 'Dice.java',
              'DescriptionParser.java', 'api/BestiaryApi.java',
-             'api/BestiaryLinks.java', 'api/UpdateService.java',
-             'SearchUtils.java']
+             'api/BestiaryLinks.java', 'api/MagicItemsApi.java',
+             'api/UpdateService.java', 'ItemCharges.java',
+             'ItemRarity.java', 'SearchUtils.java']
 
 
 def jar_path():

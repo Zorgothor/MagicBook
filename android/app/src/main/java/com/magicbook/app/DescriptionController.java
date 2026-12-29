@@ -148,7 +148,7 @@ final class DescriptionController {
             host.creaturePath = "";
         }
     }
-    private void openSpellFromDescription(String path, final String name) {
+    void openSpellFromDescription(String path, final String name) {
         final String key = DescriptionBlock.spellPath(path);
         if (key.isEmpty()) {
             return;

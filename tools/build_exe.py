@@ -17,6 +17,7 @@ cmd = [
     '--paths', os.path.join(PROJECT, 'common'),
     '--paths', os.path.join(PROJECT, 'sections', 'magic-book'),
     '--paths', os.path.join(PROJECT, 'sections', 'bestiary'),
+    '--paths', os.path.join(PROJECT, 'sections', 'magic-items'),
     '--paths', os.path.join(PROJECT, 'sections', 'dm-tools'),
     '--add-data', os.path.join(PROJECT, 'assets') + os.pathsep + 'assets',
     '--hidden-import', 'PIL._tkinter_finder',

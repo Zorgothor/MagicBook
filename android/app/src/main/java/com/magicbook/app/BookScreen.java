@@ -1,12 +1,10 @@
 package com.magicbook.app;
 
-import android.graphics.Paint;
-import android.util.TypedValue;
-
 import com.magicbook.app.ui.Ui;
 import com.magicbook.app.ui.Motion;
 import com.magicbook.app.ui.FlowLayout;
 import com.magicbook.app.ui.BookDialog;
+import com.magicbook.app.ui.FilterButton;
 import com.magicbook.app.ui.SpellSheet;
 import com.magicbook.app.ui.SpellRowsAdapter;
 import com.magicbook.app.ui.SuggestionsAdapter;
@@ -19,6 +17,7 @@ import com.magicbook.app.screens.DmToolsScreen;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
@@ -28,6 +27,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -64,6 +66,13 @@ import java.util.concurrent.Executors;
 final class BookScreen {
     private final MainActivity host;
     private String lastScreenKey = "";
+    private boolean showItemsMode = false;
+    private String itemsFilterCharacter = "";
+    private String itemsSearchQuery = "";
+    private boolean itemsFiltersCollapsed = false;
+    private final Set<String> itemsTypeSelected = new LinkedHashSet<>();
+    private final Set<String> itemsRaritySelected = new LinkedHashSet<>();
+    private final Set<String> itemsAttunementSelected = new LinkedHashSet<>();
 
     BookScreen(MainActivity host) {
         this.host = host;
@@ -79,6 +88,13 @@ final class BookScreen {
     void showMain() {
         host.currentScreen = "main";
         host.currentCharacter = null;
+        showItemsMode = false;
+        itemsFilterCharacter = "";
+        itemsSearchQuery = "";
+        itemsFiltersCollapsed = false;
+        itemsTypeSelected.clear();
+        itemsRaritySelected.clear();
+        itemsAttunementSelected.clear();
         host.bookContainer.removeAllViews();
         LinearLayout column = host.column();
         host.bookContainer.addView(column, new LinearLayout.LayoutParams(-1, -1));
@@ -240,11 +256,28 @@ final class BookScreen {
                             return;
                         }
                         host.currentCharacter = title;
-                        showCharacter(title);
+                        showCharacterView(title, showItemsMode);
                     }
                 });
     }
     void showCharacter(String name) {
+        showCharacterView(name, false);
+    }
+    void showCharacterItems(String name) {
+        showCharacterView(name, true);
+    }
+    void showCharacterView(String name, boolean itemsMode) {
+        showItemsMode = itemsMode;
+        renderCharacter(name);
+    }
+    void notifyCharacterItemsChanged(String name) {
+        if ("character".equals(host.currentScreen) && showItemsMode
+                && name != null && name.equals(host.currentCharacter)) {
+            renderCharacter(name);
+        }
+    }
+    private void renderCharacter(String name) {
+        boolean itemsMode = showItemsMode;
         boolean fromSearch = "search".equals(host.currentScreen);
         if (host.store.getCharacter(name) != null) {
             host.currentScreen = "character";
@@ -255,39 +288,31 @@ final class BookScreen {
             host.bookContainer.removeAllViews();
             LinearLayout column = host.column();
             host.bookContainer.addView(column, new LinearLayout.LayoutParams(-1, -1));
+            int screenWidth = host.getResources().getDisplayMetrics().widthPixels;
+            TextView eyebrow = Ui.eyebrow(host, "Лист персонажа", Ui.INK_SOFT);
+            eyebrow.setGravity(Gravity.CENTER);
+            column.addView(eyebrow, Ui.margins(host, -1, -2,
+                    12.0f, 10.0f, 12.0f, 0.0f));
             LinearLayout topBar = new LinearLayout(host);
             topBar.setOrientation(0);
-            topBar.setGravity(16);
-            topBar.setPadding(Ui.dp(host, 12.0f), Ui.dp(host, 10.0f),
+            topBar.setGravity(Gravity.CENTER_VERTICAL);
+            topBar.setPadding(Ui.dp(host, 12.0f), Ui.dp(host, 2.0f),
                     Ui.dp(host, 12.0f), 0);
+            int buttonHeight = Ui.dp(host, 42.0f);
             TextView back = Ui.button(host, "Назад", false, true, "back");
             back.setOnClickListener(new View.OnClickListener() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda15
-                @Override // android.view.View.OnClickListener
-                public final void onClick(View view) {
+                @Override
+                public void onClick(View view) {
                     BookScreen.this.lambda$showCharacter$3(view);
                 }
             });
-            topBar.addView(back, new LinearLayout.LayoutParams(-2, -2));
-            int screenWidth = host.getResources().getDisplayMetrics().widthPixels;
-            int shortMax = Math.max(Ui.dp(host, 70.0f),
-                    screenWidth - Ui.dp(host, 340.0f));
-            Paint namePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            namePaint.setTypeface(Ui.displayBold());
-            namePaint.setTextSize(TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP, 21.0f,
-                    host.getResources().getDisplayMetrics()));
-            final boolean longName = name.length() > 9
-                    || namePaint.measureText(name) > shortMax;
+            topBar.addView(back, new LinearLayout.LayoutParams(-2, buttonHeight));
 
-            LinearLayout titleBox = host.column();
-            titleBox.setGravity(1);
-            TextView eyebrow = Ui.eyebrow(host, "Лист персонажа", Ui.INK_SOFT);
-            eyebrow.setGravity(17);
             LinearLayout nameRow = new LinearLayout(host);
             nameRow.setOrientation(0);
-            nameRow.setGravity(17);
+            nameRow.setGravity(Gravity.CENTER);
             TextView rename = Ui.iconButton(host, "Изменить имя", "pencil",
-                    Ui.ACCENT, 17.0f, 40.0f);
+                    Ui.ACCENT, 17.0f, 42.0f);
             rename.setContentDescription("Изменить имя персонажа");
             rename.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -295,51 +320,18 @@ final class BookScreen {
                     promptRenameCharacter(name);
                 }
             });
-            nameRow.addView(rename, Ui.margins(host, -2, -2,
+            nameRow.addView(rename, Ui.margins(host, -2, buttonHeight,
                     0.0f, 0.0f, 6.0f, 0.0f));
             final TextView title = Ui.title(host, name, 21.0f, Ui.ACCENT_DARK);
             title.setSingleLine(false);
-            title.setGravity(17);
-            if (longName) {
-                title.setMaxWidth(Math.max(Ui.dp(host, 160.0f),
-                        screenWidth - Ui.dp(host, 220.0f)));
-            } else {
-                title.setMaxWidth(shortMax);
-            }
+            title.setGravity(Gravity.CENTER);
+            title.setMaxWidth(Math.max(Ui.dp(host, 120.0f),
+                    screenWidth - Ui.dp(host, 240.0f)));
             nameRow.addView(title, new LinearLayout.LayoutParams(-2, -2));
-            View nameBalance = new View(host);
-            nameRow.addView(nameBalance, new LinearLayout.LayoutParams(
-                    Ui.dp(host, 46.0f), 1));
-            if (!longName) {
-                titleBox.addView(eyebrow);
-            }
-            titleBox.addView(nameRow, new LinearLayout.LayoutParams(-2, -2));
-            TextView subtitle = Ui.italic(host, "заклинания персонажа", 10.5f, Ui.INK_SOFT);
-            subtitle.setGravity(17);
-            titleBox.addView(subtitle);
-
+            topBar.addView(nameRow, new LinearLayout.LayoutParams(0, -2, 1.0f));
             final View topBalance = new View(host);
-            if (longName) {
-                topBar.addView(eyebrow, new LinearLayout.LayoutParams(0, -2, 1.0f));
-                topBar.addView(topBalance, new LinearLayout.LayoutParams(0, 1));
-                column.addView(topBar);
-                column.addView(titleBox, Ui.margins(host, -1, -2,
-                        12.0f, 2.0f, 12.0f, 6.0f));
-                titleBox.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        int available = titleBox.getWidth()
-                                - Ui.dp(host, 92.0f) - Ui.dp(host, 32.0f);
-                        if (available > Ui.dp(host, 120.0f)) {
-                            title.setMaxWidth(available);
-                        }
-                    }
-                });
-            } else {
-                topBar.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1.0f));
-                topBar.addView(topBalance, new LinearLayout.LayoutParams(0, 1));
-                column.addView(topBar);
-            }
+            topBar.addView(topBalance, new LinearLayout.LayoutParams(0, 1));
+            column.addView(topBar);
             topBalance.post(new Runnable() {
                 @Override
                 public void run() {
@@ -349,20 +341,69 @@ final class BookScreen {
                     topBalance.setLayoutParams(params);
                 }
             });
+            TextView subtitle = Ui.italic(host,
+                    itemsMode ? "магические предметы персонажа"
+                            : "заклинания персонажа",
+                    10.5f, Ui.INK_SOFT);
+            subtitle.setGravity(Gravity.CENTER);
+            column.addView(subtitle, Ui.margins(host, -1, -2,
+                    12.0f, 2.0f, 12.0f, 0.0f));
             LinearLayout addRow = new LinearLayout(host);
             addRow.setOrientation(LinearLayout.HORIZONTAL);
-            TextView add = Ui.button(host, "Заклинание", true, true, "plus");
+            TextView add = Ui.button(host,
+                    itemsMode ? "Добавить предмет" : "Заклинание",
+                    true, true, "plus");
             add.setOnClickListener(new View.OnClickListener() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda16
                 @Override // android.view.View.OnClickListener
                 public final void onClick(View view) {
-                    BookScreen.this.lambda$showCharacter$4(view);
+                    if (itemsMode) {
+                        host.openMagicItemsForCharacter(name);
+                    } else {
+                        host.showSearch();
+                    }
                 }
             });
             addRow.addView(add, new LinearLayout.LayoutParams(-1,
                     Ui.dp(host, 44.0f)));
             column.addView(addRow, Ui.margins(host, -1, -2,
                     12.0f, 2.0f, 12.0f, 6.0f));
+            LinearLayout toggleRow = new LinearLayout(host);
+            toggleRow.setOrientation(LinearLayout.HORIZONTAL);
+            toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView viewToggle = Ui.button(host,
+                    itemsMode ? "Книга заклинаний" : "Магические предметы",
+                    false, true, "tab");
+            viewToggle.setContentDescription(
+                    itemsMode ? "Книга заклинаний" : "Магические предметы");
+            viewToggle.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    BookScreen.this.showCharacterView(name, !itemsMode);
+                }
+            });
+            toggleRow.addView(viewToggle, new LinearLayout.LayoutParams(-1,
+                    Ui.dp(host, 40.0f)));
+            column.addView(toggleRow, Ui.margins(host, -1, -2,
+                    12.0f, 0.0f, 12.0f, 4.0f));
             column.addView(Ui.divider(host), Ui.margins(host, -1, Math.max(1, Ui.dp(host, 1.0f)), 14.0f, 2.0f, 14.0f, 0.0f));
+            if (itemsMode) {
+                if (!name.equals(itemsFilterCharacter)) {
+                    itemsFilterCharacter = name;
+                    itemsSearchQuery = "";
+                    itemsFiltersCollapsed = false;
+                    itemsTypeSelected.clear();
+                    itemsRaritySelected.clear();
+                    itemsAttunementSelected.clear();
+                }
+                buildCharacterItemsContent(column, name);
+                addCharacterBottom(column);
+                host.renderStatus();
+                if (fromSearch) {
+                    lastScreenKey = "";
+                }
+                animateScreen("character:" + name + ":items", column);
+                return;
+            }
             LinearLayout filterToggleRow = new LinearLayout(host);
             filterToggleRow.setOrientation(0);
             filterToggleRow.setGravity(16);
@@ -438,21 +479,7 @@ final class BookScreen {
                 }
             });
             column.addView(list, new LinearLayout.LayoutParams(-1, 0, 1.0f));
-            LinearLayout bottom = new LinearLayout(host);
-            bottom.setOrientation(0);
-            bottom.setGravity(16);
-            bottom.setPadding(Ui.dp(host, 12.0f), Ui.dp(host, 4.0f), Ui.dp(host, 12.0f), Ui.dp(host, 10.0f));
-            host.statusView = Ui.italic(host, host.statusText, 10.5f, Ui.INK_SOFT);
-            bottom.addView(host.statusView, new LinearLayout.LayoutParams(0, -2, 1.0f));
-            TextView delete = Ui.dangerButton(host, "Удалить персонажа", true, "trash");
-            delete.setOnClickListener(new View.OnClickListener() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda21
-                @Override // android.view.View.OnClickListener
-                public final void onClick(View view) {
-                    BookScreen.this.lambda$showCharacter$8(view);
-                }
-            });
-            bottom.addView(delete);
-            column.addView(bottom);
+            addCharacterBottom(column);
             updateChips();
             refreshRows();
             host.renderStatus();
@@ -487,6 +514,835 @@ final class BookScreen {
     public /* synthetic */ void lambda$showCharacter$8(View v) {
         confirmDeleteCharacter();
     }
+    private void addCharacterBottom(LinearLayout column) {
+        LinearLayout bottom = new LinearLayout(host);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        bottom.setPadding(Ui.dp(host, 12.0f), Ui.dp(host, 4.0f),
+                Ui.dp(host, 12.0f), Ui.dp(host, 10.0f));
+        host.statusView = Ui.italic(host, host.statusText, 10.5f, Ui.INK_SOFT);
+        bottom.addView(host.statusView, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView delete = Ui.dangerButton(host, "Удалить персонажа", true,
+                "trash");
+        delete.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                confirmDeleteCharacter();
+            }
+        });
+        bottom.addView(delete);
+        column.addView(bottom);
+    }
+
+    private void buildCharacterItemsContent(final LinearLayout column,
+                                             final String name) {
+        final List<Store.CharacterItem> items =
+                host.store.getCharacterItems(name);
+        final Runnable[] refreshRef = new Runnable[1];
+        Runnable filterChanged = new Runnable() {
+            @Override
+            public void run() {
+                if (refreshRef[0] != null) {
+                    refreshRef[0].run();
+                }
+            }
+        };
+
+        LinearLayout searchCard = new LinearLayout(host);
+        searchCard.setOrientation(LinearLayout.VERTICAL);
+        searchCard.setBackground(Ui.rounded(Ui.PAGE_ALT, Ui.GOLD_DARK,
+                Ui.dp(host, 1.0f), Ui.dp(host, 8.0f)));
+        searchCard.setPadding(Ui.dp(host, 10.0f), Ui.dp(host, 8.0f),
+                Ui.dp(host, 10.0f), Ui.dp(host, 8.0f));
+        LinearLayout searchRow = new LinearLayout(host);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchCard.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
+        final EditText searchInput = new EditText(host);
+        searchInput.setHint("Поиск по названию");
+        searchInput.setSingleLine(true);
+        searchInput.setTextSize(14.0f);
+        searchInput.setTextColor(Ui.INK);
+        searchInput.setHintTextColor(Ui.INK_SOFT);
+        searchInput.setTypeface(Ui.serif());
+        searchInput.setBackground(Ui.rounded(Ui.PAGE_LIGHT,
+                Ui.GOLD_DARK, Ui.dp(host, 1.0f), Ui.dp(host, 6.0f)));
+        searchInput.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                Ui.icon(host, "search", 16.0f, Ui.INK_SOFT),
+                null, null, null);
+        searchInput.setCompoundDrawablePadding(Ui.dp(host, 8.0f));
+        searchInput.setPadding(Ui.dp(host, 10.0f), Ui.dp(host, 6.0f),
+                Ui.dp(host, 10.0f), Ui.dp(host, 6.0f));
+        if (!itemsSearchQuery.isEmpty()) {
+            searchInput.setText(itemsSearchQuery);
+            searchInput.setSelection(searchInput.length());
+        }
+        searchRow.addView(searchInput,
+                new LinearLayout.LayoutParams(0, -2, 1.0f));
+        TextView filtersToggle = Ui.button(host, "Фильтры", false, true,
+                "filter");
+        searchRow.addView(filtersToggle, Ui.margins(host, -2, -2,
+                6.0f, 0.0f, 0.0f, 0.0f));
+
+        final LinearLayout filterPanel = new LinearLayout(host);
+        filterPanel.setOrientation(LinearLayout.VERTICAL);
+        searchCard.addView(filterPanel, Ui.margins(host, -1, -2,
+                0.0f, 6.0f, 0.0f, 0.0f));
+        filterPanel.setVisibility(itemsFiltersCollapsed
+                ? View.GONE : View.VISIBLE);
+        filtersToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                itemsFiltersCollapsed = !itemsFiltersCollapsed;
+                if (itemsFiltersCollapsed) {
+                    Motion.panelOut(filterPanel, null);
+                } else {
+                    Motion.panelIn(filterPanel);
+                }
+            }
+        });
+
+        LinearLayout filtersTop = new LinearLayout(host);
+        filtersTop.setOrientation(LinearLayout.HORIZONTAL);
+        filtersTop.setGravity(Gravity.CENTER_VERTICAL);
+        filterPanel.addView(filtersTop,
+                new LinearLayout.LayoutParams(-1, -2));
+        final FilterButton typeFilter = addCharacterItemFilter(filtersTop,
+                "Тип", filterChanged);
+        final FilterButton rarityFilter = addCharacterItemFilter(filtersTop,
+                "Редкость", filterChanged);
+        LinearLayout filtersBottom = new LinearLayout(host);
+        filtersBottom.setOrientation(LinearLayout.HORIZONTAL);
+        filtersBottom.setGravity(Gravity.CENTER_VERTICAL);
+        filterPanel.addView(filtersBottom,
+                new LinearLayout.LayoutParams(-1, -2));
+        final FilterButton attunementFilter = addCharacterItemFilter(
+                filtersBottom, "Настройка", filterChanged);
+
+        List<String> typeOptions = new ArrayList<>();
+        List<String> rarityOptions = new ArrayList<>();
+        List<String> attunementOptions = new ArrayList<>();
+        for (Store.CharacterItem instance : items) {
+            Store.MagicItemInfo info =
+                    host.store.getMagicItemInfo(instance.itemId);
+            if (info == null) {
+                continue;
+            }
+            for (String value : info.types) {
+                if (!value.isEmpty() && !typeOptions.contains(value)) {
+                    typeOptions.add(value);
+                }
+            }
+            for (String value : effectiveRarities(instance, info)) {
+                if (!value.isEmpty() && !rarityOptions.contains(value)) {
+                    rarityOptions.add(value);
+                }
+            }
+            for (String value : info.attunements) {
+                if (!value.isEmpty() && !attunementOptions.contains(value)) {
+                    attunementOptions.add(value);
+                }
+            }
+        }
+        typeFilter.setOptions(typeOptions, new ArrayList<>(typeOptions));
+        typeFilter.setSelected(new ArrayList<>(itemsTypeSelected));
+        rarityFilter.setOptions(rarityOptions, new ArrayList<>(rarityOptions));
+        rarityFilter.setSelected(new ArrayList<>(itemsRaritySelected));
+        attunementFilter.setOptions(attunementOptions,
+                new ArrayList<>(attunementOptions));
+        attunementFilter.setSelected(
+                new ArrayList<>(itemsAttunementSelected));
+
+        column.addView(searchCard, Ui.margins(host, -1, -2,
+                12.0f, 4.0f, 12.0f, 4.0f));
+
+        LinearLayout meta = new LinearLayout(host);
+        meta.setOrientation(LinearLayout.HORIZONTAL);
+        meta.setGravity(Gravity.CENTER_VERTICAL);
+        column.addView(meta, Ui.margins(host, -1, -2,
+                12.0f, 0.0f, 12.0f, 2.0f));
+        View spacer = new View(host);
+        meta.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1.0f));
+        TextView reset = Ui.button(host, "Сбросить", false, true, "close");
+        reset.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                typeFilter.clear(false);
+                rarityFilter.clear(false);
+                attunementFilter.clear(false);
+                itemsTypeSelected.clear();
+                itemsRaritySelected.clear();
+                itemsAttunementSelected.clear();
+                itemsSearchQuery = "";
+                searchInput.setText("");
+                if (refreshRef[0] != null) {
+                    refreshRef[0].run();
+                }
+            }
+        });
+        meta.addView(reset, new LinearLayout.LayoutParams(-2, -2));
+        TextView refresh = Ui.button(host, "Обновить", false, true,
+                "refresh");
+        refresh.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                renderCharacter(name);
+            }
+        });
+        meta.addView(refresh, Ui.margins(host, -2, -2,
+                6.0f, 0.0f, 0.0f, 0.0f));
+
+        ScrollView scroll = new ScrollView(host);
+        scroll.setFillViewport(true);
+        final LinearLayout listBox = host.column();
+        listBox.setPadding(Ui.dp(host, 12.0f), Ui.dp(host, 2.0f),
+                Ui.dp(host, 12.0f), Ui.dp(host, 4.0f));
+        scroll.addView(listBox, new FrameLayout.LayoutParams(-1, -2));
+        column.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1.0f));
+
+        final Runnable refreshList = new Runnable() {
+            @Override
+            public void run() {
+                itemsTypeSelected.clear();
+                itemsTypeSelected.addAll(typeFilter.selectedValues());
+                itemsRaritySelected.clear();
+                itemsRaritySelected.addAll(rarityFilter.selectedValues());
+                itemsAttunementSelected.clear();
+                itemsAttunementSelected.addAll(
+                        attunementFilter.selectedValues());
+                populateCharacterItemsList(listBox, name, items);
+            }
+        };
+        refreshRef[0] = refreshList;
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence value, int start,
+                                          int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence value, int start,
+                                      int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable value) {
+                itemsSearchQuery = value == null
+                        ? "" : value.toString().trim();
+                if (refreshRef[0] != null) {
+                    refreshRef[0].run();
+                }
+            }
+        });
+        refreshList.run();
+        host.ensureCharacterItemDetails(name);
+    }
+
+    private FilterButton addCharacterItemFilter(LinearLayout parent,
+                                                String label,
+                                                Runnable onChange) {
+        LinearLayout column = new LinearLayout(host);
+        column.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams params =
+                new LinearLayout.LayoutParams(0, -2, 1.0f);
+        params.setMargins(0, 0, Ui.dp(host, 5.0f), 0);
+        column.setLayoutParams(params);
+        parent.addView(column);
+        TextView caption = Ui.eyebrow(host, label, Ui.INK_SOFT);
+        caption.setGravity(Gravity.CENTER);
+        column.addView(caption, new LinearLayout.LayoutParams(-1, -2));
+        FilterButton button = new FilterButton(host, label, onChange);
+        column.addView(button, Ui.margins(host, -1,
+                Ui.dp(host, 42.0f), 0.0f, 2.0f, 0.0f, 0.0f));
+        return button;
+    }
+
+    private static String joinValues(List<String> values) {
+        StringBuilder out = new StringBuilder();
+        for (String value : values) {
+            if (out.length() > 0) {
+                out.append(", ");
+            }
+            out.append(value);
+        }
+        return out.toString();
+    }
+
+    private static boolean containsAny(List<String> values,
+                                       Set<String> selected) {
+        for (String value : values) {
+            if (selected.contains(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> effectiveRarities(
+            Store.CharacterItem instance, Store.MagicItemInfo info) {
+        List<String> values = new ArrayList<>();
+        if (instance != null && instance.rarity != null
+                && !instance.rarity.trim().isEmpty()) {
+            values.add(instance.rarity.trim());
+        } else if (info != null) {
+            values.addAll(info.rarities);
+        }
+        return values;
+    }
+
+    private void populateCharacterItemsList(final LinearLayout listBox,
+                                            final String name,
+                                            List<Store.CharacterItem> allItems) {
+        listBox.removeAllViews();
+        if (allItems.isEmpty()) {
+            LinearLayout empty = Ui.card(host);
+            empty.setGravity(Gravity.CENTER);
+            android.widget.ImageView icon = Ui.imageIcon(host, "diamond",
+                    34.0f, Ui.GOLD_DARK);
+            empty.addView(icon, new LinearLayout.LayoutParams(-1,
+                    Ui.dp(host, 44.0f)));
+            TextView hint = Ui.italic(host,
+                    "У персонажа пока нет магических предметов.\n\n"
+                            + "Нажмите «Добавить предмет», чтобы выдать первый.",
+                    14.0f, Ui.INK_SOFT);
+            hint.setGravity(Gravity.CENTER);
+            hint.setLineSpacing(Ui.dp(host, 4.0f), 1.0f);
+            empty.addView(hint, Ui.margins(host, -1, -2,
+                    8.0f, 6.0f, 8.0f, 12.0f));
+            listBox.addView(empty, Ui.margins(host, -1, -2,
+                    2.0f, 8.0f, 2.0f, 8.0f));
+            return;
+        }
+        List<Store.CharacterItem> visible = new ArrayList<>();
+        for (Store.CharacterItem instance : allItems) {
+            Store.MagicItemInfo info =
+                    host.store.getMagicItemInfo(instance.itemId);
+            List<String> types = info == null
+                    ? new ArrayList<>() : info.types;
+            List<String> rarities = effectiveRarities(instance, info);
+            List<String> attunements = info == null
+                    ? new ArrayList<>() : info.attunements;
+            if (!itemsTypeSelected.isEmpty()
+                    && !containsAny(types, itemsTypeSelected)) {
+                continue;
+            }
+            if (!itemsRaritySelected.isEmpty()
+                    && !containsAny(rarities, itemsRaritySelected)) {
+                continue;
+            }
+            if (!itemsAttunementSelected.isEmpty()
+                    && !containsAny(attunements, itemsAttunementSelected)) {
+                continue;
+            }
+            String baseName = info == null || info.name == null
+                    ? instance.itemId : info.name;
+            if (!SearchUtils.matchesName(baseName, itemsSearchQuery)) {
+                continue;
+            }
+            visible.add(instance);
+        }
+        Collections.sort(visible, new Comparator<Store.CharacterItem>() {
+            @Override
+            public int compare(Store.CharacterItem first,
+                               Store.CharacterItem second) {
+                Store.MagicItemInfo firstInfo =
+                        host.store.getMagicItemInfo(first.itemId);
+                Store.MagicItemInfo secondInfo =
+                        host.store.getMagicItemInfo(second.itemId);
+                String firstName = firstInfo == null
+                        || firstInfo.name == null
+                        ? first.itemId : firstInfo.name;
+                String secondName = secondInfo == null
+                        || secondInfo.name == null
+                        ? second.itemId : secondInfo.name;
+                int rankFirst = SearchUtils.searchRank(
+                        firstName, itemsSearchQuery);
+                int rankSecond = SearchUtils.searchRank(
+                        secondName, itemsSearchQuery);
+                if (rankFirst != rankSecond) {
+                    return rankFirst - rankSecond;
+                }
+                int byName = SearchUtils.normalizeName(firstName)
+                        .compareTo(SearchUtils.normalizeName(secondName));
+                if (byName != 0) {
+                    return byName;
+                }
+                if (first.number != second.number) {
+                    return first.number - second.number;
+                }
+                return first.id.compareTo(second.id);
+            }
+        });
+        if (visible.isEmpty()) {
+            TextView none = Ui.italic(host, "Ничего не найдено", 14.0f,
+                    Ui.INK_SOFT);
+            none.setGravity(Gravity.CENTER);
+            listBox.addView(none, Ui.margins(host, -1, -2,
+                    0.0f, 28.0f, 0.0f, 20.0f));
+            return;
+        }
+        int index = 0;
+        for (Store.CharacterItem instance : visible) {
+            final Store.CharacterItem currentItem = instance;
+            Store.MagicItemInfo info =
+                    host.store.getMagicItemInfo(instance.itemId);
+            LinearLayout row = new LinearLayout(host);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundColor(index % 2 == 0
+                    ? Ui.PAGE_LIGHT : Ui.PAGE_ALT);
+            row.setPadding(Ui.dp(host, 12.0f), Ui.dp(host, 8.0f),
+                    Ui.dp(host, 8.0f), Ui.dp(host, 8.0f));
+            row.setClickable(true);
+            row.setFocusable(true);
+            TextView icon = Ui.text(host, "", 1.0f, Color.TRANSPARENT);
+            Ui.setIcon(icon, "diamond", 18.0f, Ui.GOLD_DARK);
+            icon.setGravity(Gravity.CENTER);
+            row.addView(icon, new LinearLayout.LayoutParams(
+                    Ui.dp(host, 26.0f), -2));
+            LinearLayout text = new LinearLayout(host);
+            text.setOrientation(LinearLayout.VERTICAL);
+            TextView label = Ui.bold(host,
+                    host.store.characterItemDisplayName(name, instance),
+                    15.5f, Ui.INK);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            text.addView(label, new LinearLayout.LayoutParams(-1, -2));
+            boolean varyingRarity = info != null
+                    && ItemRarity.isVarying(info.rarities, info.blocks);
+            List<String> rarityVariants = varyingRarity
+                    ? ItemRarity.variants(info.blocks) : new ArrayList<String>();
+            boolean showRarityPicker = !rarityVariants.isEmpty();
+            String metaText = "";
+            if (info != null) {
+                StringBuilder meta = new StringBuilder();
+                if (!info.types.isEmpty()) {
+                    meta.append(joinValues(info.types));
+                }
+                if (!showRarityPicker && !info.rarities.isEmpty()) {
+                    if (meta.length() > 0) {
+                        meta.append(" · ");
+                    }
+                    meta.append(joinValues(info.rarities));
+                }
+                if (!info.attunements.isEmpty()) {
+                    if (meta.length() > 0) {
+                        meta.append(" · ");
+                    }
+                    meta.append(joinValues(info.attunements)
+                            .toLowerCase(Locale.ROOT));
+                }
+                metaText = meta.toString();
+            }
+            TextView metaView = Ui.text(host, metaText, 11.5f, Ui.INK_SOFT);
+            metaView.setSingleLine(true);
+            metaView.setEllipsize(TextUtils.TruncateAt.END);
+            text.addView(metaView, Ui.margins(host, -1, -2,
+                    0.0f, 2.0f, 0.0f, 0.0f));
+            if (showRarityPicker) {
+                final List<String> options = rarityVariants;
+                String selectedRarity = currentItem.rarity == null
+                        ? "" : currentItem.rarity.trim();
+                TextView picker = Ui.text(host,
+                        selectedRarity.isEmpty()
+                                ? "Редкость: выберите"
+                                : "Редкость: " + selectedRarity,
+                        11.5f, Ui.ACCENT_DARK);
+                picker.setTypeface(Ui.serifBold());
+                picker.setSingleLine(true);
+                picker.setEllipsize(TextUtils.TruncateAt.END);
+                picker.setGravity(Gravity.CENTER_VERTICAL);
+                picker.setBackground(Ui.stateBg(host, Ui.PAGE,
+                        Ui.PAGE_DEEP, Ui.GOLD_DARK, 6.0f));
+                picker.setPadding(Ui.dp(host, 8.0f), 0,
+                        Ui.dp(host, 6.0f), 0);
+                picker.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                        null, null, Ui.icon(host, "down", 12.0f,
+                                Ui.ACCENT), null);
+                picker.setCompoundDrawablePadding(Ui.dp(host, 4.0f));
+                picker.setContentDescription("Редкость");
+                picker.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View view) {
+                        showRarityDialog(name, currentItem, options);
+                    }
+                });
+                text.addView(picker, Ui.margins(host, -2,
+                        Ui.dp(host, 30.0f), 0.0f, 4.0f, 0.0f, 0.0f));
+            }
+            row.addView(text, new LinearLayout.LayoutParams(0, -2, 1.0f));
+            if (instance.chargesEnabled) {
+                TextView charge = Ui.button(host,
+                        host.store.characterItemChargesText(instance),
+                        false, true);
+                charge.setTextSize(2, 12.0f);
+                charge.setSingleLine(true);
+                charge.setPadding(Ui.dp(host, 2.0f), 0, Ui.dp(host, 2.0f), 0);
+                charge.setGravity(Gravity.CENTER);
+                charge.setContentDescription("Заряды");
+                charge.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View view) {
+                        showChargesDialog(name, currentItem);
+                    }
+                });
+                row.addView(charge, Ui.margins(host,
+                        Ui.dp(host, 44.0f), Ui.dp(host, 44.0f),
+                        0.0f, 0.0f, 4.0f, 0.0f));
+            }
+            TextView delete = Ui.iconButton(host, "Удалить предмет", "trash",
+                    Ui.ACCENT, 17.0f, 38.0f, Ui.PAGE_LIGHT, Ui.PAGE_DEEP,
+                    Ui.GOLD_DARK);
+            delete.setContentDescription("Удалить предмет");
+            delete.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    confirmDeleteCharacterItem(name, currentItem);
+                }
+            });
+            row.addView(delete, new LinearLayout.LayoutParams(
+                    Ui.dp(host, 42.0f), Ui.dp(host, 40.0f)));
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    host.openCharacterItemOverlay(name, currentItem.id,
+                            currentItem.itemId);
+                }
+            });
+            listBox.addView(row, Ui.margins(host, -1, -2,
+                    0.0f, 0.0f, 0.0f, 4.0f));
+            index++;
+        }
+    }
+
+    private void showRarityDialog(final String characterName,
+                                  final Store.CharacterItem instance,
+                                  final List<String> options) {
+        if (instance == null || options == null || options.isEmpty()) {
+            return;
+        }
+        final Dialog[] holder = new Dialog[1];
+        final String selected = instance.rarity == null
+                ? "" : instance.rarity.trim();
+        LinearLayout list = host.column();
+        for (final String option : options) {
+            final boolean active = option.equals(selected);
+            LinearLayout row = new LinearLayout(host);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setBackground(Ui.stateBg(host,
+                    active ? Ui.PAGE_DEEP : Ui.PAGE_LIGHT,
+                    Ui.PAGE_DEEP, Ui.GOLD_DARK, 7.0f));
+            row.setPadding(Ui.dp(host, 12.0f), 0,
+                    Ui.dp(host, 12.0f), 0);
+            TextView label = Ui.bold(host, option, 14.0f,
+                    active ? Ui.ACCENT_DARK : Ui.INK);
+            row.addView(label, new LinearLayout.LayoutParams(0, -2, 1.0f));
+            if (active) {
+                TextView mark = Ui.text(host, "", 1.0f, Color.TRANSPARENT);
+                Ui.setIcon(mark, "check", 16.0f, Ui.ACCENT);
+                mark.setGravity(Gravity.CENTER);
+                row.addView(mark, new LinearLayout.LayoutParams(
+                        Ui.dp(host, 24.0f), -2));
+            }
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    host.store.setCharacterItemRarity(
+                            characterName, instance.id, option);
+                    if (holder[0] != null) {
+                        holder[0].dismiss();
+                    }
+                    notifyCharacterItemsChanged(characterName);
+                }
+            });
+            list.addView(row, Ui.margins(host, -1, Ui.dp(host, 44.0f),
+                    0.0f, 0.0f, 0.0f, 4.0f));
+        }
+        Dialog dialog = BookDialog.custom(host, "Редкость предмета",
+                list, null);
+        holder[0] = dialog;
+    }
+
+    private void showChargesDialog(final String characterName,
+                                   final Store.CharacterItem instance) {
+        if (instance == null) {
+            return;
+        }
+        final int max = ItemCharges.normalizeMax(instance.chargesMax);
+        final int[] lastValidMax = {max};
+        final int[] lastValid = {
+                ItemCharges.clamp(instance.chargesCurrent, max)
+        };
+        LinearLayout content = host.column();
+        LinearLayout maxRow = new LinearLayout(host);
+        maxRow.setOrientation(LinearLayout.HORIZONTAL);
+        maxRow.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(maxRow, new LinearLayout.LayoutParams(-1, -2));
+        final TextView maxInfo = Ui.text(host,
+                max > 0 ? "Максимум зарядов: " + max
+                        : "Максимум зарядов не указан",
+                13.5f, max > 0 ? Ui.INK : Ui.INK_SOFT);
+        maxRow.addView(maxInfo, new LinearLayout.LayoutParams(0, -2, 1.0f));
+        final EditText maxInput = new EditText(host);
+        styleChargeInput(maxInput, 16.0f);
+        maxInput.setText(max > 0 ? String.valueOf(max) : "");
+        maxInput.setSelection(maxInput.length());
+        maxRow.addView(maxInput, Ui.margins(host,
+                Ui.dp(host, 72.0f), Ui.dp(host, 40.0f),
+                8.0f, 0.0f, 0.0f, 0.0f));
+        content.addView(Ui.text(host,
+                        "Пусто или 0 — максимум не указан", 11.5f,
+                        Ui.INK_SOFT),
+                Ui.margins(host, -1, -2, 0.0f, 4.0f, 0.0f, 0.0f));
+        content.addView(Ui.eyebrow(host, "Текущее количество зарядов",
+                        Ui.INK_SOFT),
+                Ui.margins(host, -1, -2, 0.0f, 10.0f, 0.0f, 3.0f));
+        LinearLayout controls = new LinearLayout(host);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        final TextView minus = Ui.button(host, "−", false, true);
+        controls.addView(minus, new LinearLayout.LayoutParams(
+                Ui.dp(host, 46.0f), Ui.dp(host, 42.0f)));
+        final EditText input = new EditText(host);
+        styleChargeInput(input, 18.0f);
+        input.setText(String.valueOf(lastValid[0]));
+        input.setSelection(input.length());
+        controls.addView(input, Ui.margins(host, 0, Ui.dp(host, 42.0f),
+                10.0f, 0.0f, 10.0f, 0.0f));
+        LinearLayout.LayoutParams inputParams =
+                (LinearLayout.LayoutParams) input.getLayoutParams();
+        inputParams.width = 0;
+        inputParams.weight = 1.0f;
+        input.setLayoutParams(inputParams);
+        final TextView plus = Ui.button(host, "+", false, true);
+        controls.addView(plus, new LinearLayout.LayoutParams(
+                Ui.dp(host, 46.0f), Ui.dp(host, 42.0f)));
+        final TextView error = Ui.text(host, "", 11.5f, Ui.DANGER);
+        content.addView(error, Ui.margins(host, -1, -2,
+                0.0f, 6.0f, 0.0f, 0.0f));
+        maxInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence value, int start,
+                                          int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence value, int start,
+                                      int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable value) {
+                String raw = value == null ? "" : value.toString().trim();
+                int parsed;
+                if (raw.isEmpty()) {
+                    parsed = 0;
+                } else {
+                    try {
+                        parsed = Integer.parseInt(raw);
+                    } catch (NumberFormatException exception) {
+                        return;
+                    }
+                    if (parsed < 0 || parsed > ItemCharges.MAX_CHARGES) {
+                        return;
+                    }
+                }
+                lastValidMax[0] = parsed;
+                maxInfo.setText(parsed > 0
+                        ? "Максимум зарядов: " + parsed
+                        : "Максимум зарядов не указан");
+                maxInfo.setTextColor(parsed > 0 ? Ui.INK : Ui.INK_SOFT);
+                int limit = ItemCharges.chargesLimit(parsed);
+                String currentRaw = input.getText().toString().trim();
+                int current = ItemCharges.parseCurrentValue(
+                        currentRaw, limit);
+                if (current >= 0) {
+                    lastValid[0] = current;
+                    error.setText("");
+                    input.setTextColor(Ui.INK);
+                    return;
+                }
+                if (lastValid[0] > limit) {
+                    lastValid[0] = limit;
+                    input.setText(String.valueOf(limit));
+                    input.setSelection(input.length());
+                    error.setText("");
+                    input.setTextColor(Ui.INK);
+                } else if (!currentRaw.isEmpty()) {
+                    error.setText("Не более " + limit + " зарядов");
+                    input.setTextColor(Ui.DANGER);
+                }
+            }
+        });
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence value, int start,
+                                          int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence value, int start,
+                                      int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable value) {
+                int limit = ItemCharges.chargesLimit(lastValidMax[0]);
+                String raw = value == null ? "" : value.toString().trim();
+                int parsed = ItemCharges.parseCurrentValue(raw, limit);
+                if (parsed < 0) {
+                    error.setText(raw.isEmpty() || !raw.matches("\\d+")
+                            ? "Введите целое число от 0 до " + limit
+                            : "Не более " + limit + " зарядов");
+                    input.setTextColor(Ui.DANGER);
+                    return;
+                }
+                lastValid[0] = parsed;
+                error.setText("");
+                input.setTextColor(Ui.INK);
+            }
+        });
+        minus.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                stepChargesInput(input, lastValid,
+                        ItemCharges.chargesLimit(lastValidMax[0]),
+                        -1, error);
+            }
+        });
+        plus.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                stepChargesInput(input, lastValid,
+                        ItemCharges.chargesLimit(lastValidMax[0]),
+                        1, error);
+            }
+        });
+        final Dialog[] holder = new Dialog[1];
+        final boolean[] saved = {false};
+        final Runnable commit = new Runnable() {
+            @Override
+            public void run() {
+                if (saved[0]) {
+                    return;
+                }
+                saved[0] = true;
+                int newMax = ItemCharges.parseMaxValue(
+                        maxInput.getText().toString().trim());
+                if (newMax < 0) {
+                    newMax = lastValidMax[0];
+                }
+                int limit = ItemCharges.chargesLimit(newMax);
+                String raw = input.getText().toString().trim();
+                int parsed = ItemCharges.parseCurrentValue(raw, limit);
+                int value = parsed >= 0 ? parsed
+                        : Math.min(lastValid[0], limit);
+                if (newMax != max) {
+                    host.store.setCharacterItemChargesMax(
+                            characterName, instance.id, newMax);
+                }
+                host.store.setCharacterItemChargesCurrent(
+                        characterName, instance.id, value);
+                notifyCharacterItemsChanged(characterName);
+            }
+        };
+        LinearLayout footer = new LinearLayout(host);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        TextView close = Ui.button(host, "Закрыть", true, true, "check");
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                commit.run();
+                if (holder[0] != null) {
+                    holder[0].dismiss();
+                }
+            }
+        });
+        footer.addView(close, new LinearLayout.LayoutParams(
+                0, Ui.dp(host, 42.0f), 1.0f));
+        final Dialog dialog = BookDialog.custom(host, "Заряды предмета",
+                content, input, footer);
+        holder[0] = dialog;
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface unused) {
+                commit.run();
+            }
+        });
+    }
+
+    private void styleChargeInput(EditText input, float textSize) {
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true);
+        input.setFilters(new InputFilter[]{
+                new InputFilter() {
+                    @Override
+                    public CharSequence filter(CharSequence source,
+                                               int start, int end,
+                                               Spanned dest, int dstart,
+                                               int dend) {
+                        if (source == null) {
+                            return null;
+                        }
+                        for (int index = start; index < end; index++) {
+                            char value = source.charAt(index);
+                            if (value < '0' || value > '9') {
+                                return "";
+                            }
+                        }
+                        return null;
+                    }
+                },
+                new InputFilter.LengthFilter(2)
+        });
+        input.setTextSize(2, textSize);
+        input.setGravity(Gravity.CENTER);
+        input.setTypeface(Ui.serifBold());
+        input.setTextColor(Ui.INK);
+        input.setBackground(Ui.rounded(Ui.PAGE_LIGHT, Ui.GOLD_DARK,
+                Ui.dp(host, 1.0f), Ui.dp(host, 7.0f)));
+        input.setPadding(Ui.dp(host, 6.0f), Ui.dp(host, 8.0f),
+                Ui.dp(host, 6.0f), Ui.dp(host, 8.0f));
+    }
+
+    private static void stepChargesInput(EditText input, int[] lastValid,
+                                         int limit, int delta,
+                                         TextView error) {
+        String raw = input.getText().toString().trim();
+        int parsed = ItemCharges.parseCurrentValue(raw, limit);
+        int base = parsed >= 0 ? parsed : lastValid[0];
+        int value = Math.max(0, Math.min(limit, base + delta));
+        lastValid[0] = value;
+        input.setText(String.valueOf(value));
+        input.setSelection(input.length());
+        input.setTextColor(Ui.INK);
+        if (error != null) {
+            error.setText("");
+        }
+    }
+
+    private void confirmDeleteCharacterItem(final String characterName,
+                                            final Store.CharacterItem instance) {
+        BookDialog.confirm(host, "Удалить магический предмет",
+                "Удалить этот магический предмет у персонажа?",
+                "Удалить", new Runnable() {
+                    @Override
+                    public void run() {
+                        host.store.deleteCharacterItem(characterName,
+                                instance.id);
+                        if (host.currentCharacter != null
+                                && host.currentCharacter.equals(characterName)) {
+                            showCharacterView(characterName, true);
+                        }
+                    }
+                });
+    }
+
     private void addChip(FlowLayout parent, String section, boolean selected, final Runnable action) {
         TextView chip = Ui.chip(host, section, selected);
         chip.setOnClickListener(new View.OnClickListener() { // from class: com.magicbook.app.MainActivity$$ExternalSyntheticLambda23

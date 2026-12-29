@@ -31,6 +31,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -49,6 +50,7 @@ public class SpellSheet {
     private CreatureListener onCreature;
     private BestiaryListener onBestiary;
     private SpellListener onSpell;
+    private ItemListener onItem;
     private Runnable onDismiss;
     private final FrameLayout overlay;
     private final DragSheet panel;
@@ -69,6 +71,10 @@ public class SpellSheet {
 
     public interface SpellListener {
         void onSpell(String path, String name);
+    }
+
+    public interface ItemListener {
+        void onItem(String path);
     }
 
     public SpellSheet(Activity activity, String title, List<DescriptionBlock> blocks) {
@@ -155,8 +161,8 @@ public class SpellSheet {
         dismiss();
     }
 
-    public void addButton(String label, boolean primary, boolean danger,
-                          final Runnable action) {
+    public TextView addButton(String label, boolean primary, boolean danger,
+                              final Runnable action) {
         TextView button = danger
                 ? Ui.dangerButton(this.activity, label, true,
                         label.startsWith("Удалить") ? "trash" : null)
@@ -172,6 +178,11 @@ public class SpellSheet {
             }
         });
         this.footer.addView(button);
+        return button;
+    }
+
+    public void clearButtons() {
+        this.footer.removeAllViews();
     }
 
     public void addStatus(String label) {
@@ -237,6 +248,10 @@ public class SpellSheet {
 
     public void setOnSpell(SpellListener listener) {
         this.onSpell = listener;
+    }
+
+    public void setOnItem(ItemListener listener) {
+        this.onItem = listener;
     }
 
     public void show() {
@@ -482,6 +497,25 @@ public class SpellSheet {
                                 }
                             }, start, end, 33);
                         }
+                        if (run.item != null && !run.item.isEmpty()
+                                && SpellSheet.this.onItem != null) {
+                            final String path = run.item;
+                            builder.setSpan(new ClickableSpan() {
+                                @Override
+                                public void onClick(View widget) {
+                                    if (SpellSheet.this.onItem != null) {
+                                        SpellSheet.this.onItem.onItem(path);
+                                    }
+                                }
+
+                                @Override
+                                public void updateDrawState(TextPaint ds) {
+                                    super.updateDrawState(ds);
+                                    ds.setColor(Ui.ACCENT);
+                                    ds.setUnderlineText(true);
+                                }
+                            }, start, end, 33);
+                        }
                         if (run.bestiary != null && !run.bestiary.isEmpty()) {
                             final String href = run.bestiary;
                             builder.setSpan(new ClickableSpan() {
@@ -529,10 +563,6 @@ public class SpellSheet {
     }
 
     private void addTable(DescriptionBlock block) {
-        int i;
-        GradientDrawable background;
-        char c;
-        boolean z;
         if (block.rows == null || block.rows.isEmpty()) {
             return;
         }
@@ -545,81 +575,101 @@ public class SpellSheet {
         if (columns == 0) {
             return;
         }
-        LinearLayout linearLayout = new LinearLayout(this.activity);
-        boolean z2 = true;
-        linearLayout.setOrientation(1);
-        GradientDrawable background2 = new GradientDrawable();
-        background2.setColor(Ui.PAGE_LIGHT);
-        background2.setCornerRadius(Ui.dp(this.activity, 3.0f));
-        char c2 = 0;
-        background2.setStroke(Math.max(1, Ui.dp(this.activity, 1.0f)), Ui.GOLD_DARK);
-        linearLayout.setBackground(background2);
-        linearLayout.setClipToOutline(true);
-        int rowIndex = 0;
-        while (rowIndex < block.rows.size()) {
-            List<String> row2 = block.rows.get(rowIndex);
-            if (row2 == null) {
-                z = z2;
-                background = background2;
-                c = c2;
-            } else {
-                boolean headerRow = (block.header && rowIndex == 0) ? z2 : false;
-                TableRowLayout tableRow = new TableRowLayout(this.activity);
-                if (headerRow) {
-                    i = Ui.ACCENT_DARK;
-                } else {
-                    i = rowIndex % 2 == 0 ? Ui.PAGE_LIGHT : Ui.PAGE_ALT;
+        int minCellWidth = Ui.dp(this.activity, 44.0f);
+        int maxCellWidth = Ui.dp(this.activity, 240.0f);
+        int dividerWidth = Math.max(1, Ui.dp(this.activity, 1.0f));
+        int[] widths = new int[columns];
+        for (int column = 0; column < columns; column++) {
+            widths[column] = minCellWidth;
+        }
+        List<List<TextView>> cellRows = new ArrayList<>();
+        for (int rowIndex = 0; rowIndex < block.rows.size(); rowIndex++) {
+            List<String> source = block.rows.get(rowIndex);
+            boolean headerRow = block.header && rowIndex == 0;
+            List<TextView> rowViews = new ArrayList<>();
+            for (int column = 0; column < columns; column++) {
+                String value = source != null && column < source.size()
+                        ? source.get(column) : "";
+                TextView cell = Ui.text(this.activity, "", 13.5f,
+                        headerRow ? Ui.SELECT_FG : Ui.INK);
+                cell.setTypeface(headerRow ? Ui.serifBold() : Ui.serif(), 0);
+                cell.setGravity(16);
+                List<Run> cellRuns = new ArrayList<>();
+                cellRuns.add(new Run(value));
+                CharSequence cellText = buildSpans(cellRuns,
+                        headerRow ? 1 : 0);
+                cell.setText(cellText);
+                if (cellText instanceof Spanned) {
+                    cell.setMovementMethod(LinkMovementMethod.getInstance());
+                    cell.setHighlightColor(0);
                 }
-                tableRow.setBackgroundColor(i);
-                int column = 0;
-                while (column < columns) {
-                    String value = column < row2.size() ? row2.get(column) : "";
-                    TextView cell = Ui.text(this.activity, "", 13.5f,
-                            headerRow ? Ui.SELECT_FG : Ui.INK);
-                    cell.setTypeface(headerRow ? Ui.serifBold() : Ui.serif(),
-                            0);
-                    cell.setGravity(16);
-                    List<Run> cellRuns = new ArrayList<>();
-                    cellRuns.add(new Run(value));
-                    CharSequence cellText = buildSpans(cellRuns,
-                            headerRow ? 1 : 0);
-                    cell.setText(cellText);
-                    if (cellText instanceof Spanned) {
-                        cell.setMovementMethod(LinkMovementMethod.getInstance());
-                        cell.setHighlightColor(0);
-                    }
-                    GradientDrawable background3 = background2;
-                    cell.setPadding(Ui.dp(this.activity, 8.0f), Ui.dp(this.activity, 7.0f), Ui.dp(this.activity, 8.0f), Ui.dp(this.activity, 7.0f));
-                    tableRow.addView(cell, new LinearLayout.LayoutParams(0, -2, 1.0f));
-                    if (column < columns - 1) {
-                        View divider = new View(this.activity);
-                        divider.setBackgroundColor(Ui.GOLD_DARK);
-                        tableRow.addView(divider, new LinearLayout.LayoutParams(Math.max(1, Ui.dp(this.activity, 1.0f)), -2));
-                    }
-                    column++;
-                    background2 = background3;
+                cell.setPadding(Ui.dp(this.activity, 8.0f),
+                        Ui.dp(this.activity, 7.0f),
+                        Ui.dp(this.activity, 8.0f),
+                        Ui.dp(this.activity, 7.0f));
+                cell.setMaxWidth(maxCellWidth);
+                cell.measure(View.MeasureSpec.makeMeasureSpec(maxCellWidth,
+                                View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(0,
+                                View.MeasureSpec.UNSPECIFIED));
+                int desired = Math.max(minCellWidth,
+                        Math.min(maxCellWidth, cell.getMeasuredWidth()));
+                if (desired > widths[column]) {
+                    widths[column] = desired;
                 }
-                background = background2;
-                linearLayout.addView(tableRow, new LinearLayout.LayoutParams(-1, -2));
-                if (rowIndex >= block.rows.size() - 1) {
-                    c = 0;
-                    z = true;
-                } else {
-                    View divider2 = new View(this.activity);
-                    divider2.setBackgroundColor(Ui.GOLD_DARK);
-                    c = 0;
-                    z = true;
-                    linearLayout.addView(divider2, new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(this.activity, 1.0f))));
+                rowViews.add(cell);
+            }
+            cellRows.add(rowViews);
+        }
+        int totalWidth = dividerWidth * Math.max(0, columns - 1);
+        for (int width : widths) {
+            totalWidth += width;
+        }
+        LinearLayout table = new LinearLayout(this.activity);
+        table.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(Ui.PAGE_LIGHT);
+        background.setCornerRadius(Ui.dp(this.activity, 3.0f));
+        background.setStroke(Math.max(1, Ui.dp(this.activity, 1.0f)),
+                Ui.GOLD_DARK);
+        table.setBackground(background);
+        table.setClipToOutline(true);
+        for (int rowIndex = 0; rowIndex < block.rows.size(); rowIndex++) {
+            boolean headerRow = block.header && rowIndex == 0;
+            TableRowLayout tableRow = new TableRowLayout(this.activity);
+            tableRow.setBackgroundColor(headerRow ? Ui.ACCENT_DARK
+                    : (rowIndex % 2 == 0 ? Ui.PAGE_LIGHT : Ui.PAGE_ALT));
+            List<TextView> rowViews = cellRows.get(rowIndex);
+            for (int column = 0; column < columns; column++) {
+                tableRow.addView(rowViews.get(column),
+                        new LinearLayout.LayoutParams(widths[column], -2));
+                if (column < columns - 1) {
+                    View divider = new View(this.activity);
+                    divider.setBackgroundColor(Ui.GOLD_DARK);
+                    tableRow.addView(divider, new LinearLayout.LayoutParams(
+                            dividerWidth, dividerWidth));
                 }
             }
-            rowIndex++;
-            c2 = c;
-            z2 = z;
-            background2 = background;
+            table.addView(tableRow, new LinearLayout.LayoutParams(
+                    totalWidth, -2));
+            if (rowIndex < block.rows.size() - 1) {
+                View divider = new View(this.activity);
+                divider.setBackgroundColor(Ui.GOLD_DARK);
+                table.addView(divider, new LinearLayout.LayoutParams(
+                        totalWidth, Math.max(1,
+                                Ui.dp(this.activity, 1.0f))));
+            }
         }
+        HorizontalScrollView scroller = new HorizontalScrollView(this.activity);
+        scroller.setFillViewport(false);
+        scroller.setHorizontalScrollBarEnabled(true);
+        scroller.setScrollbarFadingEnabled(false);
+        scroller.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroller.addView(table, new FrameLayout.LayoutParams(totalWidth, -2));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.setMargins(0, Ui.dp(this.activity, 2.0f), 0, Ui.dp(this.activity, 12.0f));
-        this.bodyView.addView(linearLayout, params);
+        params.setMargins(0, Ui.dp(this.activity, 2.0f), 0,
+                Ui.dp(this.activity, 12.0f));
+        this.bodyView.addView(scroller, params);
     }
 
     private final class DiceClickSpan extends ClickableSpan {

@@ -1,6 +1,8 @@
 package com.magicbook.app.data;
 
 import com.magicbook.app.DescriptionBlock;
+import com.magicbook.app.ItemCharges;
+import com.magicbook.app.ItemRarity;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -30,12 +32,72 @@ public class Store {
     public final List<Character> characters = new ArrayList();
     public final Map<String, List<DescriptionBlock>> descriptions = new LinkedHashMap();
     public final Map<String, Creature> creatures = new LinkedHashMap();
+    public final Map<String, MagicItemInfo> magicItems = new LinkedHashMap();
     public final List<Scene> scenes = new ArrayList();
 
     public static class Creature {
         public final List<DescriptionBlock> blocks = new ArrayList();
         public String link;
         public String name;
+    }
+
+    public static class CharacterItem {
+        public String id;
+        public String itemId;
+        public String characterId;
+        public int number;
+        public boolean chargesEnabled;
+        public boolean chargesManual;
+        public int chargesCurrent;
+        public int chargesMax;
+        public boolean chargesMaxManual;
+        public String rarity;
+
+        public CharacterItem(String id, String itemId, String characterId,
+                             int number, boolean chargesEnabled,
+                             boolean chargesManual, int chargesCurrent,
+                             int chargesMax) {
+            this(id, itemId, characterId, number, chargesEnabled,
+                    chargesManual, chargesCurrent, chargesMax, false, "");
+        }
+
+        public CharacterItem(String id, String itemId, String characterId,
+                             int number, boolean chargesEnabled,
+                             boolean chargesManual, int chargesCurrent,
+                             int chargesMax, boolean chargesMaxManual) {
+            this(id, itemId, characterId, number, chargesEnabled,
+                    chargesManual, chargesCurrent, chargesMax,
+                    chargesMaxManual, "");
+        }
+
+        public CharacterItem(String id, String itemId, String characterId,
+                             int number, boolean chargesEnabled,
+                             boolean chargesManual, int chargesCurrent,
+                             int chargesMax, boolean chargesMaxManual,
+                             String rarity) {
+            this.id = id;
+            this.itemId = itemId;
+            this.characterId = characterId;
+            this.number = number;
+            this.chargesEnabled = chargesEnabled;
+            this.chargesManual = chargesManual;
+            this.chargesMaxManual = chargesMaxManual;
+            this.chargesMax = ItemCharges.normalizeMax(chargesMax);
+            this.chargesCurrent = ItemCharges.clamp(
+                    chargesCurrent, this.chargesMax);
+            this.rarity = rarity == null ? "" : rarity.trim();
+        }
+    }
+
+    public static class MagicItemInfo {
+        public String name = "";
+        public String link = "";
+        public final List<String> types = new ArrayList();
+        public final List<String> rarities = new ArrayList();
+        public final List<String> attunements = new ArrayList();
+        public boolean chargesDetected;
+        public int chargesMax;
+        public final List<DescriptionBlock> blocks = new ArrayList();
     }
 
     public static final int MAX_INITIATIVE = 99;
@@ -153,10 +215,13 @@ public class Store {
     }
 
     public static class Character {
+        public String id;
         public String name;
         public final List<Spell> spells = new ArrayList();
+        public final List<CharacterItem> items = new ArrayList();
 
         Character(String name) {
+            this.id = UUID.randomUUID().toString();
             this.name = name;
         }
     }
@@ -192,6 +257,410 @@ public class Store {
         this.characters.add(character);
         save();
         return character;
+    }
+
+    // ---------- Магические предметы персонажа ----------
+
+    private static void setTitles(List<String> target, List<String> values) {
+        if (values == null) {
+            return;
+        }
+        List<String> cleaned = new ArrayList<>();
+        for (String value : values) {
+            if (value == null) {
+                continue;
+            }
+            String text = value.trim();
+            if (!text.isEmpty() && !cleaned.contains(text)) {
+                cleaned.add(text);
+            }
+        }
+        if (!cleaned.isEmpty() || target.isEmpty()) {
+            target.clear();
+            target.addAll(cleaned);
+        }
+    }
+
+    private MagicItemInfo ensureMagicItem(String key) {
+        MagicItemInfo info = this.magicItems.get(key);
+        if (info == null) {
+            info = new MagicItemInfo();
+            this.magicItems.put(key, info);
+        }
+        return info;
+    }
+
+    private static void refreshMagicItemCharges(MagicItemInfo info) {
+        if (info == null || info.blocks.isEmpty()) {
+            return;
+        }
+        ItemCharges.Result result =
+                ItemCharges.parse(info.blocks);
+        info.chargesDetected = result.detected;
+        info.chargesMax = ItemCharges.normalizeMax(
+                result.max);
+    }
+
+    private void propagateItemCharges(String itemId, MagicItemInfo info) {
+        if (itemId == null || itemId.isEmpty() || info == null) {
+            return;
+        }
+        int maximum = ItemCharges.normalizeMax(
+                info.chargesMax);
+        for (Character character : this.characters) {
+            for (CharacterItem instance : character.items) {
+                if (instance == null || !itemId.equals(instance.itemId)) {
+                    continue;
+                }
+                if (maximum > 0 && !instance.chargesMaxManual) {
+                    instance.chargesMax = maximum;
+                }
+                if (!instance.chargesManual) {
+                    if (info.chargesDetected && !instance.chargesEnabled) {
+                        instance.chargesEnabled = true;
+                        instance.chargesCurrent = 0;
+                    } else if (!info.chargesDetected
+                            && instance.chargesEnabled) {
+                        instance.chargesEnabled = false;
+                    }
+                }
+                instance.chargesCurrent = ItemCharges.clamp(
+                        instance.chargesCurrent, instance.chargesMax);
+            }
+        }
+    }
+
+    public List<CharacterItem> getCharacterItems(String characterName) {
+        Character character = getCharacter(characterName);
+        if (character == null) {
+            return new ArrayList<>();
+        }
+        return new ArrayList<>(character.items);
+    }
+
+    public CharacterItem getCharacterItem(String characterName,
+                                          String instanceId) {
+        Character character = getCharacter(characterName);
+        String key = instanceId == null ? "" : instanceId.trim();
+        if (character == null || key.isEmpty()) {
+            return null;
+        }
+        for (CharacterItem instance : character.items) {
+            if (key.equals(instance.id)) {
+                return instance;
+            }
+        }
+        return null;
+    }
+
+    public MagicItemInfo getMagicItemInfo(String itemId) {
+        String key = DescriptionBlock.itemId(itemId);
+        if (key.isEmpty()) {
+            return null;
+        }
+        return this.magicItems.get(key);
+    }
+
+    public boolean hasMagicItemInfo(String itemId) {
+        return getMagicItemInfo(itemId) != null;
+    }
+
+    public CharacterItem addCharacterItem(String characterName, String itemId,
+                                          String name, String link,
+                                          List<String> types,
+                                          List<String> rarities,
+                                          List<String> attunements) {
+        Character character = getCharacter(characterName);
+        String key = DescriptionBlock.itemId(itemId);
+        if (character == null || key.isEmpty()) {
+            return null;
+        }
+        if (character.id == null || character.id.isEmpty()) {
+            character.id = UUID.randomUUID().toString();
+        }
+        MagicItemInfo info = ensureMagicItem(key);
+        if (name != null && !name.trim().isEmpty()) {
+            info.name = name.trim();
+        }
+        if (info.name == null || info.name.trim().isEmpty()) {
+            info.name = key;
+        }
+        if (link != null) {
+            String path = DescriptionBlock.itemPath(link);
+            String value = path.isEmpty() ? link.trim() : path;
+            if (!value.isEmpty()) {
+                info.link = value;
+            }
+        }
+        setTitles(info.types, types);
+        setTitles(info.rarities, rarities);
+        setTitles(info.attunements, attunements);
+        refreshMagicItemCharges(info);
+        int maxNumber = 0;
+        for (CharacterItem existing : character.items) {
+            if (key.equals(existing.itemId) && existing.number > maxNumber) {
+                maxNumber = existing.number;
+            }
+        }
+        CharacterItem instance = new CharacterItem(
+                UUID.randomUUID().toString(), key, character.id,
+                maxNumber + 1, info.chargesDetected, false, 0,
+                info.chargesMax);
+        character.items.add(instance);
+        propagateItemCharges(key, info);
+        save();
+        return instance;
+    }
+
+    public MagicItemInfo cacheMagicItem(String itemId, String name,
+                                        String link,
+                                        List<DescriptionBlock> blocks) {
+        String key = DescriptionBlock.itemId(itemId);
+        if (key.isEmpty()) {
+            return null;
+        }
+        MagicItemInfo info = ensureMagicItem(key);
+        if (name != null && !name.trim().isEmpty()
+                && (info.name == null || info.name.trim().isEmpty())) {
+            info.name = name.trim();
+        }
+        if (info.name == null || info.name.trim().isEmpty()) {
+            info.name = key;
+        }
+        if (link != null) {
+            String path = DescriptionBlock.itemPath(link);
+            String value = path.isEmpty() ? link.trim() : path;
+            if (!value.isEmpty()) {
+                info.link = value;
+            }
+        }
+        if (blocks != null) {
+            List<DescriptionBlock> sanitized =
+                    DescriptionBlock.sanitize(blocks);
+            if (!sanitized.isEmpty()) {
+                info.blocks.clear();
+                info.blocks.addAll(sanitized);
+                refreshMagicItemCharges(info);
+            }
+        }
+        propagateItemCharges(key, info);
+        save();
+        return info;
+    }
+
+    public CharacterItem setCharacterItemChargesEnabled(
+            String characterName, String instanceId, boolean enabled) {
+        CharacterItem instance = getCharacterItem(characterName, instanceId);
+        if (instance == null) {
+            return null;
+        }
+        if (enabled) {
+            if (!instance.chargesMaxManual) {
+                MagicItemInfo info = getMagicItemInfo(instance.itemId);
+                int maximum = info == null ? 0
+                        : ItemCharges.normalizeMax(info.chargesMax);
+                if (maximum <= 0 && info != null && !info.blocks.isEmpty()) {
+                    ItemCharges.Result result =
+                            ItemCharges.parse(info.blocks);
+                    maximum = ItemCharges.normalizeMax(result.max);
+                }
+                if (maximum > 0) {
+                    instance.chargesMax = maximum;
+                }
+            }
+            if (!instance.chargesEnabled) {
+                instance.chargesCurrent = 0;
+            }
+            instance.chargesEnabled = true;
+        } else {
+            instance.chargesEnabled = false;
+        }
+        instance.chargesManual = true;
+        instance.chargesCurrent = ItemCharges.clamp(
+                instance.chargesCurrent, instance.chargesMax);
+        save();
+        return instance;
+    }
+
+    public CharacterItem setCharacterItemChargesCurrent(
+            String characterName, String instanceId, int value) {
+        CharacterItem instance = getCharacterItem(characterName, instanceId);
+        if (instance == null) {
+            return null;
+        }
+        instance.chargesCurrent = ItemCharges.clamp(
+                value, instance.chargesMax);
+        save();
+        return instance;
+    }
+
+    public CharacterItem setCharacterItemChargesMax(
+            String characterName, String instanceId, int value) {
+        CharacterItem instance = getCharacterItem(characterName, instanceId);
+        if (instance == null) {
+            return null;
+        }
+        instance.chargesMax = ItemCharges.normalizeMax(value);
+        instance.chargesMaxManual = true;
+        instance.chargesCurrent = ItemCharges.clamp(
+                instance.chargesCurrent, instance.chargesMax);
+        save();
+        return instance;
+    }
+
+    public CharacterItem setCharacterItemRarity(String characterName,
+                                                String instanceId,
+                                                String rarity) {
+        CharacterItem instance = getCharacterItem(characterName, instanceId);
+        if (instance == null) {
+            return null;
+        }
+        String value = rarity == null ? "" : rarity.trim();
+        MagicItemInfo info = getMagicItemInfo(instance.itemId);
+        if (value.isEmpty()) {
+            instance.rarity = "";
+            save();
+            return instance;
+        }
+        if (info == null
+                || !ItemRarity.isVarying(info.rarities, info.blocks)
+                || !ItemRarity.variants(info.blocks).contains(value)) {
+            return null;
+        }
+        instance.rarity = value;
+        save();
+        return instance;
+    }
+
+    public String characterItemChargesText(CharacterItem instance) {
+        if (instance == null || !instance.chargesEnabled) {
+            return "";
+        }
+        return ItemCharges.display(
+                instance.chargesCurrent, instance.chargesMax);
+    }
+
+    public boolean deleteCharacterItem(String characterName,
+                                       String instanceId) {
+        Character character = getCharacter(characterName);
+        String key = instanceId == null ? "" : instanceId.trim();
+        if (character == null || key.isEmpty()) {
+            return false;
+        }
+        for (int index = 0; index < character.items.size(); index++) {
+            if (key.equals(character.items.get(index).id)) {
+                character.items.remove(index);
+                save();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public String characterItemDisplayName(String characterName,
+                                           CharacterItem instance) {
+        Character character = getCharacter(characterName);
+        if (character == null || instance == null) {
+            return "";
+        }
+        MagicItemInfo info = this.magicItems.get(instance.itemId);
+        String base = info != null && info.name != null
+                && !info.name.trim().isEmpty()
+                ? info.name.trim() : instance.itemId;
+        int count = 0;
+        for (CharacterItem other : character.items) {
+            if (other.itemId.equals(instance.itemId)) {
+                count++;
+            }
+        }
+        if (count <= 1) {
+            return base;
+        }
+        return base + " №" + instance.number;
+    }
+
+    private static boolean normalizeCharacterItems(Character character) {
+        boolean changed = false;
+        Set<String> seenIds = new HashSet<>();
+        for (CharacterItem instance : character.items) {
+            if (instance.id == null || instance.id.isEmpty()
+                    || seenIds.contains(instance.id)) {
+                instance.id = UUID.randomUUID().toString();
+                changed = true;
+            }
+            seenIds.add(instance.id);
+            if (instance.characterId == null
+                    || !instance.characterId.equals(character.id)) {
+                instance.characterId = character.id;
+                changed = true;
+            }
+            int maxCharges = ItemCharges.normalizeMax(
+                    instance.chargesMax);
+            if (instance.chargesMax != maxCharges) {
+                instance.chargesMax = maxCharges;
+                changed = true;
+            }
+            int currentCharges = ItemCharges.clamp(
+                    instance.chargesCurrent, maxCharges);
+            if (instance.chargesCurrent != currentCharges) {
+                instance.chargesCurrent = currentCharges;
+                changed = true;
+            }
+        }
+        Map<String, List<CharacterItem>> groups = new LinkedHashMap<>();
+        for (CharacterItem instance : character.items) {
+            List<CharacterItem> group = groups.get(instance.itemId);
+            if (group == null) {
+                group = new ArrayList<>();
+                groups.put(instance.itemId, group);
+            }
+            group.add(instance);
+        }
+        for (List<CharacterItem> group : groups.values()) {
+            Set<Integer> used = new HashSet<>();
+            int maxUsed = 0;
+            for (CharacterItem instance : group) {
+                if (instance.number > 0 && !used.contains(instance.number)) {
+                    used.add(instance.number);
+                    if (instance.number > maxUsed) {
+                        maxUsed = instance.number;
+                    }
+                } else {
+                    instance.number = 0;
+                    changed = true;
+                }
+            }
+            int next = maxUsed + 1;
+            for (CharacterItem instance : group) {
+                if (instance.number <= 0) {
+                    instance.number = next++;
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private Set<String> usedMagicItemIds() {
+        Set<String> used = new HashSet<>();
+        for (Character character : this.characters) {
+            for (CharacterItem instance : character.items) {
+                if (instance.itemId != null && !instance.itemId.isEmpty()) {
+                    used.add(instance.itemId);
+                }
+            }
+        }
+        return used;
+    }
+
+    public void pruneMagicItems() {
+        Set<String> used = usedMagicItemIds();
+        Iterator<String> iterator = this.magicItems.keySet().iterator();
+        while (iterator.hasNext()) {
+            if (!used.contains(iterator.next())) {
+                iterator.remove();
+            }
+        }
     }
 
     public List<Scene> listScenes() {
@@ -745,12 +1214,20 @@ public class Store {
     public void save() {
         pruneDescriptions();
         pruneCreatures();
+        for (Character character : this.characters) {
+            if (character.id == null || character.id.isEmpty()) {
+                character.id = UUID.randomUUID().toString();
+            }
+            normalizeCharacterItems(character);
+        }
+        pruneMagicItems();
         try {
             JSONObject jSONObject = new JSONObject();
             jSONObject.put("version", 2);
             JSONArray jSONArray = new JSONArray();
             for (Character character : this.characters) {
                 JSONObject jSONObject2 = new JSONObject();
+                jSONObject2.put("id", character.id);
                 jSONObject2.put("name", character.name);
                 JSONArray spellArray = new JSONArray();
                 for (Spell spell : character.spells) {
@@ -763,6 +1240,26 @@ public class Store {
                     spellArray.put(spellObject);
                 }
                 jSONObject2.put("spells", spellArray);
+                JSONArray itemArray = new JSONArray();
+                for (CharacterItem instance : character.items) {
+                    JSONObject itemObject = new JSONObject();
+                    itemObject.put("id", instance.id);
+                    itemObject.put("item_id", instance.itemId);
+                    itemObject.put("character_id", instance.characterId);
+                    itemObject.put("number", instance.number);
+                    itemObject.put("charges_enabled",
+                            instance.chargesEnabled);
+                    itemObject.put("charges_manual", instance.chargesManual);
+                    itemObject.put("charges_current",
+                            instance.chargesCurrent);
+                    itemObject.put("charges_max", instance.chargesMax);
+                    itemObject.put("charges_max_manual",
+                            instance.chargesMaxManual);
+                    itemObject.put("rarity",
+                            instance.rarity == null ? "" : instance.rarity);
+                    itemArray.put(itemObject);
+                }
+                jSONObject2.put("items", itemArray);
                 jSONArray.put(jSONObject2);
             }
             jSONObject.put("characters", jSONArray);
@@ -781,6 +1278,37 @@ public class Store {
                 creatureObject.put(entry2.getKey(), item);
             }
             jSONObject.put("creatures", creatureObject);
+            JSONObject magicItemObject = new JSONObject();
+            for (Map.Entry<String, MagicItemInfo> entryMagic
+                    : this.magicItems.entrySet()) {
+                MagicItemInfo info = entryMagic.getValue();
+                JSONObject infoObject = new JSONObject();
+                infoObject.put("name", info.name == null
+                        ? "" : info.name);
+                infoObject.put("link", info.link == null
+                        ? "" : info.link);
+                JSONArray typesArray = new JSONArray();
+                for (String value : info.types) {
+                    typesArray.put(value);
+                }
+                infoObject.put("types", typesArray);
+                JSONArray raritiesArray = new JSONArray();
+                for (String value : info.rarities) {
+                    raritiesArray.put(value);
+                }
+                infoObject.put("rarities", raritiesArray);
+                JSONArray attunementsArray = new JSONArray();
+                for (String value : info.attunements) {
+                    attunementsArray.put(value);
+                }
+                infoObject.put("attunements", attunementsArray);
+                infoObject.put("charges_detected", info.chargesDetected);
+                infoObject.put("charges_max", info.chargesMax);
+                infoObject.put("blocks",
+                        DescriptionBlock.storedValue(info.blocks));
+                magicItemObject.put(entryMagic.getKey(), infoObject);
+            }
+            jSONObject.put("magic_items", magicItemObject);
             JSONArray scenesArray = new JSONArray();
             for (Scene scene : this.scenes) {
                 JSONObject sceneObject = new JSONObject();
@@ -943,6 +1471,7 @@ public class Store {
         List<Character> loadedCharacters = new ArrayList<>();
         Map<String, List<DescriptionBlock>> loadedDescriptions = new LinkedHashMap<>();
         Map<String, Creature> loadedCreatures = new LinkedHashMap<>();
+        Map<String, MagicItemInfo> loadedMagicItems = new LinkedHashMap<>();
         List<Scene> loadedScenes = new ArrayList<>();
         try {
             try {
@@ -1099,6 +1628,77 @@ public class Store {
                         }
                         items = items5;
                     }
+                    JSONObject storedMagicItems = root.optJSONObject("magic_items");
+                    if (storedMagicItems != null) {
+                        Iterator<String> keysM = storedMagicItems.keys();
+                        while (keysM.hasNext()) {
+                            String keyM = keysM.next();
+                            JSONObject objM = storedMagicItems.optJSONObject(keyM);
+                            if (objM == null) {
+                                continue;
+                            }
+                            String itemKey = DescriptionBlock.itemId(keyM);
+                            if (itemKey.isEmpty()) {
+                                itemKey = DescriptionBlock.itemId(
+                                        objM.optString("link", ""));
+                            }
+                            if (itemKey.isEmpty()) {
+                                continue;
+                            }
+                            MagicItemInfo infoM = new MagicItemInfo();
+                            String nameM = objM.optString("name", "").trim();
+                            infoM.name = nameM.isEmpty() ? itemKey : nameM;
+                            String linkRaw = objM.optString("link", "");
+                            String linkPath = DescriptionBlock.itemPath(linkRaw);
+                            infoM.link = linkPath.isEmpty()
+                                    ? linkRaw.trim() : linkPath;
+                            JSONArray typesM = objM.optJSONArray("types");
+                            if (typesM != null) {
+                                for (int k = 0; k < typesM.length(); k++) {
+                                    String value = typesM.optString(k, "").trim();
+                                    if (!value.isEmpty()
+                                            && !infoM.types.contains(value)) {
+                                        infoM.types.add(value);
+                                    }
+                                }
+                            }
+                            JSONArray raritiesM = objM.optJSONArray("rarities");
+                            if (raritiesM != null) {
+                                for (int k = 0; k < raritiesM.length(); k++) {
+                                    String value = raritiesM.optString(k, "").trim();
+                                    if (!value.isEmpty()
+                                            && !infoM.rarities.contains(value)) {
+                                        infoM.rarities.add(value);
+                                    }
+                                }
+                            }
+                            JSONArray attunementsM = objM.optJSONArray("attunements");
+                            if (attunementsM != null) {
+                                for (int k = 0; k < attunementsM.length(); k++) {
+                                    String value = attunementsM.optString(k, "").trim();
+                                    if (!value.isEmpty()
+                                            && !infoM.attunements.contains(value)) {
+                                        infoM.attunements.add(value);
+                                    }
+                                }
+                            }
+                            infoM.blocks.addAll(
+                                    DescriptionBlock.fromStored(objM.opt("blocks")));
+                            if (!infoM.blocks.isEmpty()) {
+                                refreshMagicItemCharges(infoM);
+                            } else {
+                                infoM.chargesDetected = objM.optBoolean(
+                                        "charges_detected", false);
+                                infoM.chargesMax =
+                                        ItemCharges
+                                                .normalizeMax(
+                                                        objM.optInt(
+                                                                "charges_max",
+                                                                0));
+                            }
+                            loadedMagicItems.put(itemKey, infoM);
+                        }
+                    }
                     items2 = items;
                 }
                 int i = 0;
@@ -1108,6 +1708,95 @@ public class Store {
                         items3 = items2;
                     } else {
                         Character character = new Character(item3.optString("name", ""));
+                        String storedCharId = item3.optString("id", "").trim();
+                        if (!storedCharId.isEmpty()) {
+                            character.id = storedCharId;
+                        } else {
+                            needsSave = true;
+                        }
+                        JSONArray storedItems = item3.optJSONArray("items");
+                        if (storedItems != null) {
+                            for (int k = 0; k < storedItems.length(); k++) {
+                                JSONObject itemObj = storedItems.optJSONObject(k);
+                                if (itemObj == null) {
+                                    continue;
+                                }
+                                String itemKey = DescriptionBlock.itemId(
+                                        itemObj.optString("item_id",
+                                                itemObj.optString("link", "")));
+                                if (itemKey.isEmpty()) {
+                                    continue;
+                                }
+                                String instanceId = itemObj.optString("id", "").trim();
+                                if (instanceId.isEmpty()) {
+                                    instanceId = UUID.randomUUID().toString();
+                                    needsSave = true;
+                                }
+                                String ownerId = itemObj.optString("character_id", "").trim();
+                                if (!ownerId.equals(character.id)) {
+                                    ownerId = character.id;
+                                    needsSave = true;
+                                }
+                                int rawNumber = itemObj.optInt("number", 0);
+                                int number = rawNumber < 0 ? 0 : rawNumber;
+                                if (number != rawNumber) {
+                                    needsSave = true;
+                                }
+                                boolean hasChargeFields =
+                                        itemObj.has("charges_enabled")
+                                        || itemObj.has("charges_manual")
+                                        || itemObj.has("charges_current")
+                                        || itemObj.has("charges_max");
+                                boolean chargesEnabled;
+                                boolean chargesManual;
+                                boolean chargesMaxManual;
+                                int chargesCurrent;
+                                int chargesMax;
+                                if (!hasChargeFields) {
+                                    MagicItemInfo chargeInfo =
+                                            loadedMagicItems.get(itemKey);
+                                    chargesEnabled = chargeInfo != null
+                                            && chargeInfo.chargesDetected;
+                                    chargesManual = false;
+                                    chargesMaxManual = false;
+                                    chargesCurrent = 0;
+                                    chargesMax = chargeInfo == null ? 0
+                                            : chargeInfo.chargesMax;
+                                    needsSave = true;
+                                } else {
+                                    chargesEnabled = itemObj.optBoolean(
+                                            "charges_enabled", false);
+                                    chargesManual = itemObj.optBoolean(
+                                            "charges_manual", false);
+                                    chargesMaxManual = itemObj.optBoolean(
+                                            "charges_max_manual", false);
+                                    chargesMax = ItemCharges.normalizeMax(
+                                            itemObj.optInt("charges_max", 0));
+                                    chargesCurrent = ItemCharges.clamp(
+                                            itemObj.optInt(
+                                                    "charges_current", 0),
+                                            chargesMax);
+                                    if (!itemObj.has("charges_enabled")
+                                            || !itemObj.has("charges_manual")
+                                            || !itemObj.has("charges_current")
+                                            || !itemObj.has("charges_max")
+                                            || !itemObj.has(
+                                                    "charges_max_manual")) {
+                                        needsSave = true;
+                                    }
+                                }
+                                String rarityValue = itemObj.optString(
+                                        "rarity", "").trim();
+                                character.items.add(new CharacterItem(
+                                        instanceId, itemKey, ownerId, number,
+                                        chargesEnabled, chargesManual,
+                                        chargesCurrent, chargesMax,
+                                        chargesMaxManual, rarityValue));
+                            }
+                        }
+                        if (normalizeCharacterItems(character)) {
+                            needsSave = true;
+                        }
                         JSONArray spellArray = item3.optJSONArray("spells");
                         if (spellArray == null) {
                             items3 = items2;
@@ -1169,10 +1858,13 @@ public class Store {
                 this.descriptions.putAll(loadedDescriptions);
                 this.creatures.clear();
                 this.creatures.putAll(loadedCreatures);
+                this.magicItems.clear();
+                this.magicItems.putAll(loadedMagicItems);
                 this.scenes.clear();
                 this.scenes.addAll(loadedScenes);
                 pruneDescriptions();
                 pruneCreatures();
+                pruneMagicItems();
                 if (needsSave) {
                     save();
                 }

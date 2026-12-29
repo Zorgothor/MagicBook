@@ -62,7 +62,7 @@ run([os.path.join(BT, 'aapt2.exe'), 'link', '-o', base_apk,
      '-A', os.path.join(APP, 'assets'),
      '--java', os.path.join(OUT, 'gen'),
      '--min-sdk-version', '24', '--target-sdk-version', '34',
-     '--version-code', '19', '--version-name', '3.4.4',
+     '--version-code', '21', '--version-name', '3.5',
      compiled], 'aapt2 link')
 
 sources = []

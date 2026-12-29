@@ -41,6 +41,7 @@ class Parser {
         StringBuilder cell;
         String creatureLink;
         String spellLink;
+        String itemLink;
         String bestiaryLink;
         final boolean creatureMode;
         boolean desc;
@@ -179,6 +180,7 @@ class Parser {
             run.sup = this.sup > 0;
             run.creature = this.creatureLink != null ? this.creatureLink : "";
             run.spell = this.spellLink != null ? this.spellLink : "";
+            run.item = this.itemLink != null ? this.itemLink : "";
             run.bestiary = this.bestiaryLink != null ? this.bestiaryLink : "";
             target.add(run);
         }
@@ -248,9 +250,14 @@ class Parser {
                         String spellPath = DescriptionBlock.spellPath(href);
                         if (!spellPath.isEmpty()) {
                             this.spellLink = spellPath;
-                        } else if (this.bestiaryLink == null
-                                && DescriptionBlock.isBestiaryFilterHref(href)) {
-                            this.bestiaryLink = href.trim();
+                        } else {
+                            String itemPath = DescriptionBlock.itemPath(href);
+                            if (!itemPath.isEmpty()) {
+                                this.itemLink = itemPath;
+                            } else if (this.bestiaryLink == null
+                                    && DescriptionBlock.isBestiaryFilterHref(href)) {
+                                this.bestiaryLink = href.trim();
+                            }
                         }
                     }
                 }
@@ -313,7 +320,6 @@ class Parser {
                 this.headingRuns = new ArrayList();
                 return;
             }
-            Object[] objArr = new Object[0];
             if (str.equals(DescriptionBlock.TABLE)) {
                 flushText();
                 this.table = new TableState();
@@ -414,7 +420,6 @@ class Parser {
                 this.headingRuns = new ArrayList();
                 return;
             }
-            Object[] objArr = new Object[0];
             if (str.equals(DescriptionBlock.TABLE)) {
                 flushText();
                 this.table = new TableState();
@@ -458,8 +463,9 @@ class Parser {
                 }
             } else if (tag.equals("a")) {
                 this.creatureLink = null;
-            this.spellLink = null;
-            this.bestiaryLink = null;
+                this.spellLink = null;
+                this.itemLink = null;
+                this.bestiaryLink = null;
             } else if (tag.equals("br")) {
                 return;
             }

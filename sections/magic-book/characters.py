@@ -2,28 +2,31 @@
 
 import json
 import os
-import re
 import shutil
 import uuid
 
+from creature_names import base_creature_name as _scene_creature_base_name
 from description import (
     blocks_from_stored,
     creature_links,
     creature_path,
+    item_id,
+    item_path,
     sanitize_blocks,
     stored_value,
 )
+from item_charges import (
+    MAX_CHARGES,
+    clamp_charges,
+    charges_display,
+    parse_charge_blocks,
+)
+import item_rarity
 from spells import Spell
 
 SAVE_VERSION = 2
 BACKUP_SUFFIX = ".backup.json"
 MAX_INITIATIVE = 99
-_NUMBER_SUFFIX = re.compile(r"\s+№\s*\d+\s*$")
-
-
-def _scene_creature_base_name(value):
-    text = str(value or "").strip()
-    return _NUMBER_SUFFIX.sub("", text).strip()
 
 
 def _scene_creature_number(value):
@@ -163,6 +166,13 @@ def _int_value(value, default=-1):
         return default
 
 
+def _charges_max_value(value):
+    number = _int_value(value, 0)
+    if number <= 0:
+        return 0
+    return min(number, MAX_CHARGES)
+
+
 def _data_path():
     """Файл сохранений: %APPDATA%\\MagicBook\\characters.json."""
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
@@ -202,10 +212,89 @@ def same_spell(first, second):
     return bool(keys.intersection(description_keys(second)))
 
 
+class CharacterItem:
+    """Экземпляр магического предмета у конкретного персонажа."""
+
+    def __init__(self, instance_id, item_id_value, character_id, number,
+                 charges_enabled=False, charges_manual=False,
+                 charges_current=0, charges_max=0,
+                 charges_max_manual=False, rarity=""):
+        self.id = instance_id
+        self.item_id = item_id_value
+        self.character_id = character_id
+        self.number = number
+        self.charges_enabled = bool(charges_enabled)
+        self.charges_manual = bool(charges_manual)
+        self.charges_max = _charges_max_value(charges_max)
+        self.charges_max_manual = bool(charges_max_manual)
+        self.charges_current = clamp_charges(
+            charges_current, self.charges_max)
+        self.rarity = str(rarity or "").strip()
+
+
+def _normalize_character_items(character):
+    """Приводит экземпляры персонажа к валидным id, номерам и зарядам.
+
+    Возвращает True, если что-то изменилось.
+    """
+    changed = False
+    seen_ids = set()
+    for instance in character.items:
+        if not instance.id or instance.id in seen_ids:
+            instance.id = uuid.uuid4().hex
+            changed = True
+        seen_ids.add(instance.id)
+        if instance.character_id != character.id:
+            instance.character_id = character.id
+            changed = True
+        max_charges = _charges_max_value(
+            getattr(instance, "charges_max", 0))
+        if getattr(instance, "charges_max", None) != max_charges:
+            instance.charges_max = max_charges
+            changed = True
+        current = clamp_charges(
+            getattr(instance, "charges_current", 0), max_charges)
+        if getattr(instance, "charges_current", None) != current:
+            instance.charges_current = current
+            changed = True
+        for flag in ("charges_enabled", "charges_manual",
+                     "charges_max_manual"):
+            value = getattr(instance, flag, None)
+            if not isinstance(value, bool):
+                setattr(instance, flag, bool(value))
+                changed = True
+        rarity = str(getattr(instance, "rarity", "") or "").strip()
+        if getattr(instance, "rarity", None) != rarity:
+            instance.rarity = rarity
+            changed = True
+    groups = {}
+    for instance in character.items:
+        groups.setdefault(instance.item_id, []).append(instance)
+    for group in groups.values():
+        used = set()
+        max_used = 0
+        for instance in group:
+            if instance.number > 0 and instance.number not in used:
+                used.add(instance.number)
+                max_used = max(max_used, instance.number)
+            else:
+                instance.number = 0
+                changed = True
+        next_number = max_used + 1
+        for instance in group:
+            if instance.number <= 0:
+                instance.number = next_number
+                next_number += 1
+                changed = True
+    return changed
+
+
 class Character:
     def __init__(self, name):
+        self.id = uuid.uuid4().hex
         self.name = name
         self.spells = []
+        self.items = []
 
     def add_spell(self, spell):
         self.spells.append(spell)
@@ -225,12 +314,26 @@ class Character:
     def get_spells(self):
         return list(self.spells)
 
+    def add_item(self, instance):
+        self.items.append(instance)
+
+    def remove_item(self, instance_id):
+        for index, candidate in enumerate(self.items):
+            if candidate.id == instance_id:
+                del self.items[index]
+                return True
+        return False
+
+    def get_items(self):
+        return list(self.items)
+
 
 class CharacterManager:
     def __init__(self):
         self.characters = []
         self.descriptions = {}
         self.creatures = {}
+        self.magic_items = {}
         self.scenes = []
         self.path = _data_path()
         self.load()
@@ -294,6 +397,264 @@ class CharacterManager:
 
     def list_characters(self):
         return [c.name for c in self.characters]
+
+    # ---------- Магические предметы персонажа ----------
+
+    def get_magic_item(self, item_key):
+        key = item_id(item_key)
+        if not key:
+            return None
+        return self.magic_items.get(key)
+
+    def cache_magic_item(self, item_key, name="", link="", types=None,
+                         rarities=None, attunements=None, blocks=None):
+        """Запоминает общие данные предмета каталога по его id."""
+        key = item_id(item_key)
+        if not key:
+            return None
+        record = self.magic_items.get(key)
+        if record is None:
+            record = {
+                "name": "",
+                "link": "",
+                "types": [],
+                "rarities": [],
+                "attunements": [],
+                "charges_detected": False,
+                "charges_max": 0,
+                "blocks": [],
+            }
+        title = str(name or "").strip()
+        if title:
+            record["name"] = title
+        if not str(record.get("name") or "").strip():
+            record["name"] = key
+        normalized_link = item_path(link) or str(link or "").strip()
+        if normalized_link:
+            record["link"] = normalized_link
+        for field, values in (("types", types), ("rarities", rarities),
+                              ("attunements", attunements)):
+            if values is None:
+                continue
+            cleaned = []
+            for value in values:
+                text = str(value or "").strip()
+                if text and text not in cleaned:
+                    cleaned.append(text)
+            if cleaned or not record.get(field):
+                record[field] = cleaned
+        if blocks is not None:
+            sanitized = sanitize_blocks(blocks)
+            if sanitized:
+                record["blocks"] = sanitized
+                detected, maximum = parse_charge_blocks(sanitized)
+                record["charges_detected"] = bool(detected)
+                record["charges_max"] = _charges_max_value(maximum)
+        self.magic_items[key] = record
+        self._propagate_item_charges(key, record)
+        return record
+
+    def _propagate_item_charges(self, item_key, record):
+        """Передаёт результат парсера экземплярам без ручной настройки."""
+        record = record or {}
+        detected = bool(record.get("charges_detected"))
+        maximum = _charges_max_value(record.get("charges_max"))
+        for character in self.characters:
+            for instance in character.items:
+                if instance.item_id != item_key:
+                    continue
+                if maximum > 0 and not instance.charges_max_manual:
+                    instance.charges_max = maximum
+                if not instance.charges_manual:
+                    if detected and not instance.charges_enabled:
+                        instance.charges_enabled = True
+                        instance.charges_current = 0
+                    elif not detected and instance.charges_enabled:
+                        instance.charges_enabled = False
+                instance.charges_current = clamp_charges(
+                    instance.charges_current, instance.charges_max)
+
+    def get_character_items(self, character_name):
+        character = self.get_character(character_name)
+        if character is None:
+            return []
+        return character.get_items()
+
+    def get_character_item(self, character_name, instance_id):
+        character = self.get_character(character_name)
+        if character is None:
+            return None
+        key = str(instance_id or "").strip()
+        for instance in character.items:
+            if instance.id == key:
+                return instance
+        return None
+
+    def add_character_item(self, character_name, item_key, name="", link="",
+                           types=None, rarities=None, attunements=None,
+                           blocks=None):
+        """Выдаёт персонажу новый самостоятельный экземпляр предмета."""
+        character = self.get_character(character_name)
+        key = item_id(item_key)
+        if character is None or not key:
+            return None
+        record = self.cache_magic_item(
+            key, name=name, link=link, types=types,
+            rarities=rarities, attunements=attunements,
+            blocks=blocks) or {}
+        max_number = 0
+        for existing in character.items:
+            if existing.item_id == key and existing.number > max_number:
+                max_number = existing.number
+        instance = CharacterItem(
+            uuid.uuid4().hex, key, character.id, max_number + 1,
+            charges_enabled=bool(record.get("charges_detected")),
+            charges_manual=False,
+            charges_current=0,
+            charges_max=_charges_max_value(record.get("charges_max")),
+        )
+        character.add_item(instance)
+        self.save()
+        return instance
+
+    def delete_character_item(self, character_name, instance_id):
+        character = self.get_character(character_name)
+        if character is None:
+            return False
+        if character.remove_item(str(instance_id or "").strip()):
+            self.save()
+            return True
+        return False
+
+    def character_item_display_name(self, character_name, instance):
+        character = self.get_character(character_name)
+        if character is None or instance is None:
+            return ""
+        record = self.magic_items.get(instance.item_id) or {}
+        base = str(record.get("name") or "").strip() or instance.item_id
+        count = sum(1 for other in character.items
+                    if other.item_id == instance.item_id)
+        if count <= 1:
+            return base
+        return "{} №{}".format(base, instance.number)
+
+    def set_character_item_charges_enabled(self, character_name, instance_id,
+                                           enabled):
+        """Ручное включение/отключение счётчика зарядов у экземпляра."""
+        instance = self.get_character_item(character_name, instance_id)
+        if instance is None:
+            return None
+        enabled = bool(enabled)
+        if enabled:
+            if not instance.charges_max_manual:
+                record = self.get_magic_item(instance.item_id) or {}
+                maximum = _charges_max_value(record.get("charges_max"))
+                if maximum <= 0 and record.get("blocks"):
+                    _detected, parsed_max = parse_charge_blocks(
+                        record.get("blocks"))
+                    maximum = _charges_max_value(parsed_max)
+                if maximum > 0:
+                    instance.charges_max = maximum
+            if not instance.charges_enabled:
+                instance.charges_current = 0
+            instance.charges_enabled = True
+        else:
+            instance.charges_enabled = False
+        instance.charges_manual = True
+        instance.charges_current = clamp_charges(
+            instance.charges_current, instance.charges_max)
+        self.save()
+        return instance
+
+    def set_character_item_charges_current(self, character_name, instance_id,
+                                           value):
+        """Сохраняет текущее количество зарядов экземпляра (0–99/максимум)."""
+        instance = self.get_character_item(character_name, instance_id)
+        if instance is None or isinstance(value, bool):
+            return None
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return None
+        instance.charges_current = clamp_charges(
+            number, instance.charges_max)
+        self.save()
+        return instance
+
+    def set_character_item_charges_max(self, character_name, instance_id,
+                                       value):
+        """Ручное изменение максимума зарядов (0 — максимум неизвестен)."""
+        instance = self.get_character_item(character_name, instance_id)
+        if instance is None or isinstance(value, bool):
+            return None
+        if value is None:
+            number = 0
+        else:
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                return None
+        instance.charges_max = _charges_max_value(number)
+        instance.charges_max_manual = True
+        instance.charges_current = clamp_charges(
+            instance.charges_current, instance.charges_max)
+        self.save()
+        return instance
+
+    def character_item_charges_text(self, instance):
+        if instance is None or not getattr(
+                instance, "charges_enabled", False):
+            return ""
+        return charges_display(
+            instance.charges_current, instance.charges_max)
+
+    def character_item_rarity_variants(self, instance):
+        """Доступные редкости экземпляра из описания предмета."""
+        if instance is None:
+            return []
+        record = self.magic_items.get(instance.item_id) or {}
+        blocks = record.get("blocks") or []
+        if not item_rarity.is_varying(
+                record.get("rarities") or [], blocks):
+            return []
+        return item_rarity.variants(blocks)
+
+    def set_character_item_rarity(self, character_name, instance_id,
+                                  rarity):
+        """Сохраняет выбранную редкость конкретного экземпляра."""
+        instance = self.get_character_item(character_name, instance_id)
+        if instance is None:
+            return None
+        value = str(rarity or "").strip()
+        if not value:
+            instance.rarity = ""
+            self.save()
+            return instance
+        record = self.magic_items.get(instance.item_id) or {}
+        blocks = record.get("blocks") or []
+        if not item_rarity.is_varying(
+                record.get("rarities") or [], blocks):
+            return None
+        if value not in item_rarity.variants(blocks):
+            return None
+        instance.rarity = value
+        self.save()
+        return instance
+
+    def _used_magic_item_ids(self):
+        used = set()
+        for character in self.characters:
+            for instance in character.items:
+                if instance.item_id:
+                    used.add(instance.item_id)
+        return used
+
+    def prune_magic_items(self):
+        """Удаляет общий кэш предметов, которые не выданы персонажам."""
+        used = self._used_magic_item_ids()
+        for key in list(self.magic_items.keys()):
+            if key not in used:
+                del self.magic_items[key]
 
     # ---------- Боевые сцены ----------
 
@@ -594,12 +955,18 @@ class CharacterManager:
     def save(self):
         self.prune_descriptions()
         self.prune_creatures()
+        for character in self.characters:
+            if not character.id:
+                character.id = uuid.uuid4().hex
+            _normalize_character_items(character)
+        self.prune_magic_items()
         for scene in self.scenes:
             _ensure_scene_creature_numbers(scene.get("creatures") or [])
         data = {
             "version": SAVE_VERSION,
             "characters": [
                 {
+                    "id": character.id,
                     "name": character.name,
                     "spells": [
                         {
@@ -610,6 +977,25 @@ class CharacterManager:
                             "link": spell.link,
                         }
                         for spell in character.spells
+                    ],
+                    "items": [
+                        {
+                            "id": instance.id,
+                            "item_id": instance.item_id,
+                            "character_id": instance.character_id,
+                            "number": instance.number,
+                            "charges_enabled": bool(
+                                instance.charges_enabled),
+                            "charges_manual": bool(
+                                instance.charges_manual),
+                            "charges_current": int(
+                                instance.charges_current),
+                            "charges_max": int(instance.charges_max),
+                            "charges_max_manual": bool(
+                                instance.charges_max_manual),
+                            "rarity": str(instance.rarity or ""),
+                        }
+                        for instance in character.items
                     ],
                 }
                 for character in self.characters
@@ -625,6 +1011,21 @@ class CharacterManager:
                     "blocks": stored_value(item.get("blocks")),
                 }
                 for path, item in self.creatures.items()
+            },
+            "magic_items": {
+                key: {
+                    "name": str(record.get("name") or ""),
+                    "link": str(record.get("link") or ""),
+                    "types": list(record.get("types") or []),
+                    "rarities": list(record.get("rarities") or []),
+                    "attunements": list(record.get("attunements") or []),
+                    "charges_detected": bool(
+                        record.get("charges_detected")),
+                    "charges_max": _charges_max_value(
+                        record.get("charges_max")),
+                    "blocks": stored_value(record.get("blocks") or []),
+                }
+                for key, record in self.magic_items.items()
             },
             "scenes": [
                 {
@@ -675,6 +1076,7 @@ class CharacterManager:
     def _load_data(self, data):
         descriptions = {}
         creatures = {}
+        magic_items = {}
         scenes = []
         migrated = False
         if isinstance(data, list):
@@ -772,6 +1174,36 @@ class CharacterManager:
                         continue
                     title = str(value.get("name") or "").strip() or path
                     creatures[path] = {"name": title, "link": path, "blocks": blocks}
+            raw_magic_items = data.get("magic_items") or {}
+            if isinstance(raw_magic_items, dict):
+                for key, value in raw_magic_items.items():
+                    if not isinstance(value, dict):
+                        continue
+                    item_key = item_id(key)
+                    if not item_key:
+                        item_key = item_id(value.get("link") or "")
+                    if not item_key:
+                        continue
+                    blocks = blocks_from_stored(value.get("blocks"))
+                    title = str(value.get("name") or "").strip() or item_key
+                    link_value = item_path(value.get("link")) or str(
+                        value.get("link") or "").strip()
+                    if blocks:
+                        detected, maximum = parse_charge_blocks(blocks)
+                    else:
+                        detected = bool(value.get("charges_detected"))
+                        maximum = _charges_max_value(value.get("charges_max"))
+                    record = {
+                        "name": title,
+                        "link": link_value,
+                        "types": [str(v) for v in value.get("types") or []],
+                        "rarities": [str(v) for v in value.get("rarities") or []],
+                        "attunements": [str(v) for v in value.get("attunements") or []],
+                        "charges_detected": bool(detected),
+                        "charges_max": _charges_max_value(maximum),
+                        "blocks": blocks,
+                    }
+                    magic_items[item_key] = record
         else:
             return
 
@@ -780,6 +1212,82 @@ class CharacterManager:
             if not isinstance(item, dict):
                 continue
             character = Character(item.get("name", ""))
+            raw_character_id = str(item.get("id") or "").strip()
+            if raw_character_id:
+                character.id = raw_character_id
+            else:
+                migrated = True
+            for raw_instance in item.get("items") or []:
+                if not isinstance(raw_instance, dict):
+                    continue
+                instance_item_id = item_id(
+                    raw_instance.get("item_id")
+                    or raw_instance.get("link")
+                    or "")
+                if not instance_item_id:
+                    continue
+                instance_id = str(raw_instance.get("id") or "").strip()
+                if not instance_id:
+                    instance_id = uuid.uuid4().hex
+                    migrated = True
+                owner_id = str(raw_instance.get("character_id") or "").strip()
+                if owner_id != character.id:
+                    owner_id = character.id
+                    migrated = True
+                raw_number = raw_instance.get("number", 0)
+                try:
+                    number = int(raw_number)
+                except (TypeError, ValueError):
+                    number = 0
+                if number < 0:
+                    number = 0
+                if raw_number != number:
+                    migrated = True
+                charge_keys = ("charges_enabled", "charges_manual",
+                               "charges_current", "charges_max")
+                missing_charges = any(
+                    key not in raw_instance for key in charge_keys)
+                record = magic_items.get(instance_item_id) or {}
+                if all(key not in raw_instance for key in charge_keys):
+                    charges_enabled = bool(
+                        record.get("charges_detected"))
+                    charges_manual = False
+                    charges_current = 0
+                    charges_max = _charges_max_value(
+                        record.get("charges_max"))
+                    charges_max_manual = False
+                else:
+                    charges_enabled = bool(
+                        raw_instance.get("charges_enabled", False))
+                    charges_manual = bool(
+                        raw_instance.get("charges_manual", False))
+                    charges_max_manual = bool(
+                        raw_instance.get("charges_max_manual", False))
+                    if "charges_max_manual" not in raw_instance:
+                        migrated = True
+                    charges_max = _charges_max_value(
+                        raw_instance.get("charges_max", 0))
+                    raw_current = raw_instance.get("charges_current", 0)
+                    charges_current = clamp_charges(
+                        _int_value(raw_current, 0), charges_max)
+                    if raw_current != charges_current:
+                        migrated = True
+                if missing_charges:
+                    migrated = True
+                rarity_value = str(
+                    raw_instance.get("rarity") or "").strip()
+                if "rarity" not in raw_instance:
+                    migrated = True
+                character.add_item(CharacterItem(
+                    instance_id, instance_item_id, owner_id, number,
+                    charges_enabled=charges_enabled,
+                    charges_manual=charges_manual,
+                    charges_current=charges_current,
+                    charges_max=charges_max,
+                    charges_max_manual=charges_max_manual,
+                    rarity=rarity_value))
+            if _normalize_character_items(character):
+                migrated = True
             for spell_data in item.get("spells", []):
                 if not isinstance(spell_data, dict):
                     continue
@@ -804,8 +1312,10 @@ class CharacterManager:
         self.characters = characters
         self.descriptions = descriptions
         self.creatures = creatures
+        self.magic_items = magic_items
         self.scenes = scenes
         self.prune_descriptions()
         self.prune_creatures()
+        self.prune_magic_items()
         if migrated:
             self.save()

@@ -1,18 +1,11 @@
 """Модель боевой сцены: подписи, HP, порядок инициативы."""
 
-import re
+from creature_names import base_creature_name as _base_creature_name
 
 TITLE = "Инструменты Мастера"
 SCENES_TITLE = "Боевые сцены"
 EMPTY_SCENES = "Сцен пока нет. Создайте первую боевую сцену."
 EMPTY_CREATURES = "В сцене пока нет участников."
-
-_NUMBER_SUFFIX = re.compile(r"\s+№\s*\d+\s*$")
-
-
-def _base_creature_name(value):
-    text = str(value or "").strip()
-    return _NUMBER_SUFFIX.sub("", text).strip()
 
 
 def _scene_int(value, default=-1):

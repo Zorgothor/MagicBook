@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
+from links import is_bestiary_filter_href
+
 CREATURE_RE = re.compile(r"^/(?:homebrew/)?bestiary/\d+-[^/]+/?$")
 ALLOWED_HOSTS = ("", "dnd.su", "www.dnd.su", "5e14.dnd.su")
 
@@ -47,17 +49,6 @@ def normalize_creature_path(href):
     if not path.endswith("/"):
         path += "/"
     return path
-
-
-def is_bestiary_filter_href(href):
-    parsed = urlparse(str(href or "").strip())
-    host = parsed.netloc.lower()
-    if host not in ("", "dnd.su", "www.dnd.su"):
-        return False
-    path = parsed.path or ""
-    if path not in ("/bestiary/", "/bestiary"):
-        return False
-    return bool(parsed.query)
 
 
 def parse_bestiary_link(href, data):

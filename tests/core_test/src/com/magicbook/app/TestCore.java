@@ -3,6 +3,7 @@ package com.magicbook.app;
 import com.magicbook.app.api.BestiaryApi;
 import com.magicbook.app.api.BestiaryLinks;
 import com.magicbook.app.api.DndApi;
+import com.magicbook.app.api.MagicItemsApi;
 import com.magicbook.app.api.UpdateService;
 import com.magicbook.app.data.Spell;
 import com.magicbook.app.data.Store;
@@ -558,6 +559,11 @@ public class TestCore {
                 UpdateService.isNewer("1.9.0", "v1.10.0")
                         && !UpdateService.isNewer("3.4.0", "v3.4.0")
                         && !UpdateService.isNewer("3.4.1", "v3.4.0"));
+        check("update notes stay short before marker",
+                "Коротко".equals(UpdateService.releaseNotes(
+                        "Коротко\n<!-- app-summary-end -->\nДлинно"))
+                        && "Текст".equals(
+                                UpdateService.releaseNotes("  Текст  ")));
         String releaseJson = "{\"tag_name\":\"v3.4.1\","
                 + "\"name\":\"MagicBook 3.4.1\","
                 + "\"body\":\"Исправления\","
@@ -996,6 +1002,453 @@ public class TestCore {
             check("bestiary fetched", false);
             System.out.println("BESTIARY_ERROR " + esc(String.valueOf(exception)));
         }
+
+        // ---------- Магические предметы ----------
+        check("item id from link", "94".equals(
+                MagicItemsApi.normalizeItemId(
+                        "https://dnd.su/items/94-ring-of-protection/")));
+        check("item id raw", "2337".equals(
+                MagicItemsApi.normalizeItemId("2337")));
+        check("item path foreign ignored", DescriptionBlock.itemPath(
+                "https://example.com/items/94-x/").isEmpty());
+        String itemHtml = "<div itemprop=\"description\"><p>Наденьте "
+                + "<a href=\"/items/94-ring-of-protection/\">кольцо</a>.</p></div>";
+        List<DescriptionBlock> itemLinked = DescriptionBlock.fromHtml(itemHtml);
+        String itemHref = "";
+        for (DescriptionBlock block : itemLinked) {
+            if (block.runs != null) {
+                for (Run run : block.runs) {
+                    if (run.item != null && !run.item.isEmpty()) {
+                        itemHref = run.item;
+                    }
+                }
+            }
+        }
+        check("item link parsed",
+                "/items/94-ring-of-protection/".equals(itemHref));
+        JSONObject itemStored = DescriptionBlock.storedValue(itemLinked);
+        boolean itemStoredFound = false;
+        for (DescriptionBlock block : DescriptionBlock.fromStored(itemStored)) {
+            if (block.runs != null) {
+                for (Run run : block.runs) {
+                    if ("/items/94-ring-of-protection/".equals(run.item)) {
+                        itemStoredFound = true;
+                    }
+                }
+            }
+        }
+        check("item link persisted", itemStoredFound);
+
+        try {
+            MagicItemsApi.Snapshot itemsData = MagicItemsApi.get(true);
+            check("items fetched", itemsData.items.size() > 800);
+            boolean itemsSorted = true;
+            String prevItem = "";
+            for (MagicItemsApi.Item value : itemsData.items) {
+                String key = SearchUtils.normalizeName(value.name);
+                if (prevItem.compareTo(key) > 0) {
+                    itemsSorted = false;
+                    break;
+                }
+                prevItem = key;
+            }
+            check("items sorted", itemsSorted);
+            check("items type categories",
+                    itemsData.typeOrder.contains("Кольцо")
+                    && itemsData.typeOrder.contains("Чудесный предмет"));
+            check("items rarity categories",
+                    itemsData.rarityOrder.contains("Редкий")
+                    && itemsData.rarityOrder.contains("Легендарный"));
+            check("items attunement categories",
+                    itemsData.attunementOrder.contains("Требуется настройка")
+                    && itemsData.attunementOrder.contains(
+                            "Не требуется настройка"));
+            MagicItemsApi.Item ring = MagicItemsApi.getItem("94");
+            check("item by id", ring != null
+                    && ring.name.contains("Кольцо защиты")
+                    && ring.link.equals("/items/94-ring-of-protection/")
+                    && ring.types.contains("Кольцо")
+                    && ring.rarities.contains("Редкий")
+                    && ring.requiresAttunement);
+            MagicItemsApi.Item ringByLink = MagicItemsApi.getItem(
+                    "/items/94-ring-of-protection/");
+            check("item by link", ringByLink != null
+                    && "94".equals(ringByLink.id));
+            MagicItemsApi.Details details = MagicItemsApi.getDetails("94");
+            check("item details", details != null && !details.blocks.isEmpty()
+                    && details.name.contains("Кольцо защиты"));
+            if (details != null) {
+                String text = DescriptionBlock.toPlainText(details.blocks);
+                check("item details formatting",
+                        text.contains("требуется настройка")
+                        && text.contains("Рекомендованная стоимость")
+                        && text.contains("КД"));
+            }
+            MagicItemsApi.Details cachedDetails =
+                    MagicItemsApi.getDetails("94");
+            check("item details cached", cachedDetails == details);
+            MagicItemsApi.Item bag = MagicItemsApi.getItem("227");
+            check("bag item found", bag != null
+                    && bag.name.contains("Сумка хранения"));
+            if (bag != null) {
+                MagicItemsApi.Details bagDetails =
+                        MagicItemsApi.getDetails(bag.id);
+                boolean hasItemLink = false;
+                if (bagDetails != null) {
+                    for (DescriptionBlock block : bagDetails.blocks) {
+                        List<Run> runs = new ArrayList<>();
+                        if (block.runs != null) {
+                            runs.addAll(block.runs);
+                        }
+                        if (block.label != null) {
+                            runs.addAll(block.label);
+                        }
+                        if (block.value != null) {
+                            runs.addAll(block.value);
+                        }
+                        for (Run run : runs) {
+                            if ("/items/242-heward_s_handy_haversack/"
+                                    .equals(run.item)) {
+                                hasItemLink = true;
+                            }
+                        }
+                    }
+                }
+                check("item description keeps item links", hasItemLink);
+            }
+        } catch (Exception exception) {
+            check("items fetched", false);
+            System.out.println("ITEMS_ERROR " + esc(String.valueOf(exception)));
+        }
+
+        // ---------- Магические предметы персонажа ----------
+        File ciFile = new File(backupDir, "character_items.json");
+        Store ciStore = new Store(ciFile);
+        Store.Character ariaChar = ciStore.createCharacter("Ария");
+        Store.Character borisChar = ciStore.createCharacter("Борис");
+        check("character id generated",
+                ariaChar.id != null && !ariaChar.id.isEmpty()
+                        && !ariaChar.id.equals(borisChar.id));
+        List<String> ringTypes = new ArrayList<>();
+        ringTypes.add("Кольцо");
+        List<String> ringRarities = new ArrayList<>();
+        ringRarities.add("Редкий");
+        List<String> ringAttunement = new ArrayList<>();
+        ringAttunement.add("Требуется настройка");
+        Store.CharacterItem ci1 = ciStore.addCharacterItem("Ария", "94",
+                "Кольцо защиты", "/items/94-ring-of-protection/",
+                ringTypes, ringRarities, ringAttunement);
+        check("character item created", ci1 != null
+                && ci1.itemId.equals("94")
+                && ci1.characterId.equals(ariaChar.id)
+                && ci1.number == 1 && !ci1.id.isEmpty());
+        check("single item displayed without number",
+                "Кольцо защиты".equals(
+                        ciStore.characterItemDisplayName("Ария", ci1)));
+        Store.CharacterItem ci2 = ciStore.addCharacterItem("Ария", "94",
+                "Кольцо защиты", "/items/94-ring-of-protection/",
+                ringTypes, ringRarities, ringAttunement);
+        Store.CharacterItem ci3 = ciStore.addCharacterItem("Ария", "94",
+                "Кольцо защиты", "/items/94-ring-of-protection/",
+                ringTypes, ringRarities, ringAttunement);
+        check("duplicate instances numbered",
+                ci2 != null && ci3 != null && !ci1.id.equals(ci2.id)
+                        && !ci2.id.equals(ci3.id) && ci2.number == 2
+                        && ci3.number == 3 && "Кольцо защиты №2".equals(
+                                ciStore.characterItemDisplayName(
+                                        "Ария", ci2)));
+        Store.CharacterItem borisItem = ciStore.addCharacterItem("Борис",
+                "94", "Кольцо защиты", "/items/94-ring-of-protection/",
+                ringTypes, ringRarities, ringAttunement);
+        check("other character numbering isolated",
+                borisItem != null && borisItem.number == 1
+                        && !borisItem.id.equals(ci1.id)
+                        && ciStore.getCharacterItems("Борис").size() == 1);
+        check("delete instance by id",
+                ciStore.deleteCharacterItem("Ария", ci2.id)
+                        && ciStore.getCharacterItems("Ария").size() == 2
+                        && ciStore.getCharacterItem("Ария", ci2.id) == null);
+        check("numbers preserved after delete",
+                "Кольцо защиты №1".equals(
+                        ciStore.characterItemDisplayName("Ария", ci1))
+                        && "Кольцо защиты №3".equals(
+                                ciStore.characterItemDisplayName(
+                                        "Ария", ci3)));
+        Store.CharacterItem ci4 = ciStore.addCharacterItem("Ария", "94",
+                "Кольцо защиты", "/items/94-ring-of-protection/",
+                ringTypes, ringRarities, ringAttunement);
+        check("next number after delete", ci4 != null && ci4.number == 4);
+        ciStore.cacheMagicItem("94", "Кольцо защиты",
+                "/items/94-ring-of-protection/", sampleBlocks());
+        Store ciReloaded = new Store(ciFile);
+        check("character items persist",
+                ciReloaded.getCharacter("Ария").id.equals(ariaChar.id)
+                        && ciReloaded.getCharacterItems("Ария").size() == 3);
+        List<Store.CharacterItem> reloadedAria =
+                ciReloaded.getCharacterItems("Ария");
+        check("numbering and ids persist", reloadedAria.size() == 3
+                && reloadedAria.get(0).id.equals(ci1.id)
+                && reloadedAria.get(0).number == 1
+                && reloadedAria.get(1).id.equals(ci3.id)
+                && reloadedAria.get(1).number == 3
+                && reloadedAria.get(2).id.equals(ci4.id)
+                && reloadedAria.get(2).number == 4);
+        Store.MagicItemInfo ciInfo = ciReloaded.getMagicItemInfo("94");
+        check("magic item cache persisted", ciInfo != null
+                && "Кольцо защиты".equals(ciInfo.name)
+                && !ciInfo.blocks.isEmpty());
+        check("instance stored without full description",
+                ciReloaded.deleteCharacterItem("Борис", borisItem.id)
+                        && ciReloaded.getMagicItemInfo("94") != null);
+        ciReloaded.deleteCharacterItem("Ария", ci1.id);
+        ciReloaded.deleteCharacterItem("Ария", ci3.id);
+        ciReloaded.deleteCharacterItem("Ария", ci4.id);
+        check("unused magic item cache pruned",
+                ciReloaded.getMagicItemInfo("94") == null);
+
+        File legacyCiFile = new File(backupDir, "legacy_ci.json");
+        JSONObject legacyCiRoot = new JSONObject();
+        legacyCiRoot.put("version", 2);
+        JSONArray legacyCiChars = new JSONArray();
+        JSONObject legacyCiChar = new JSONObject();
+        legacyCiChar.put("name", "Старый");
+        legacyCiChar.put("spells", new JSONArray());
+        legacyCiChars.put(legacyCiChar);
+        legacyCiRoot.put("characters", legacyCiChars);
+        try (FileOutputStream output = new FileOutputStream(legacyCiFile)) {
+            output.write(legacyCiRoot.toString().getBytes(
+                    StandardCharsets.UTF_8));
+        }
+        Store legacyCi = new Store(legacyCiFile);
+        check("legacy character gets id",
+                legacyCi.getCharacter("Старый").id != null
+                        && !legacyCi.getCharacter("Старый").id.isEmpty()
+                        && legacyCi.getCharacterItems("Старый").isEmpty());
+        legacyCi.save();
+        JSONObject legacyCiSaved = new JSONObject(new String(
+                Files.readAllBytes(legacyCiFile.toPath()),
+                StandardCharsets.UTF_8));
+        JSONObject legacyCiSavedChar =
+                legacyCiSaved.optJSONArray("characters").optJSONObject(0);
+        check("legacy character migrated with items and cache",
+                legacyCiSavedChar.has("id")
+                        && legacyCiSavedChar.has("items")
+                        && legacyCiSaved.has("magic_items"));
+
+        // ---------- Заряды магических предметов ----------
+        check("charges parser detects explicit phrase",
+                ItemCharges.parseText("У этого предмета 7 зарядов.")
+                        .detected
+                        && ItemCharges.parseText(
+                                "У этого предмета 7 зарядов.").max == 7);
+        check("charges parser detects presence without maximum",
+                ItemCharges.parseText("Предмет имеет заряды.").detected
+                        && ItemCharges.parseText(
+                                "Предмет имеет заряды.").max == 0);
+        check("charges parser rejects negated phrase",
+                !ItemCharges.parseText("Предмет не имеет зарядов.").detected
+                        && !ItemCharges.parseText(
+                                "У предмета нет зарядов.").detected);
+        check("charges parser ignores random mention",
+                !ItemCharges.parseText(
+                        "На мече выгравирован знак заряда.").detected
+                        && !ItemCharges.parseText(
+                                "Каждый раз тратит 1 заряд.").detected);
+        check("charges parser extracts maximum forms",
+                ItemCharges.parseText(
+                        "Максимальное количество зарядов: 5").max == 5
+                        && ItemCharges.parseText(
+                                "Содержит 10 зарядов.").max == 10
+                        && ItemCharges.parseText(
+                                "Зарядов у предмета: 7").max == 7
+                        && ItemCharges.parseText(
+                                "Заряды | 7").max == 7);
+        check("charges input helpers validate values",
+                ItemCharges.parseMaxValue("") == 0
+                        && ItemCharges.parseMaxValue("0") == 0
+                        && ItemCharges.parseMaxValue("7") == 7
+                        && ItemCharges.parseMaxValue("1.5") == -1
+                        && ItemCharges.parseMaxValue("120") == -1
+                        && ItemCharges.parseCurrentValue("3", 7) == 3
+                        && ItemCharges.parseCurrentValue("8", 7) == -1
+                        && ItemCharges.parseCurrentValue("abc", 7) == -1
+                        && ItemCharges.parseCurrentValue("0", 7) == 0);
+
+        File cqFile = new File(backupDir, "character_charges.json");
+        Store cqStore = new Store(cqFile);
+        cqStore.createCharacter("Ария");
+        cqStore.createCharacter("Борис");
+        List<DescriptionBlock> chargedBlocks = DescriptionBlock.fromHtml(
+                "<div itemprop=\"description\"><p>У этого предмета 7 "
+                        + "зарядов. Вы можете потратить 1 заряд.</p></div>");
+        List<DescriptionBlock> plainBlocks = DescriptionBlock.fromHtml(
+                "<div itemprop=\"description\"><p>Простое кольцо.</p>"
+                        + "</div>");
+        List<String> cTypes = new ArrayList<>();
+        cTypes.add("Палочка");
+        List<String> cRarities = new ArrayList<>();
+        cRarities.add("Необычный");
+        List<String> cAttune = new ArrayList<>();
+        cAttune.add("Требуется настройка");
+        Store.CharacterItem cw1 = cqStore.addCharacterItem("Ария", "50",
+                "Волшебная палочка", "/items/50-wand/",
+                cTypes, cRarities, cAttune);
+        cqStore.cacheMagicItem("50", "Волшебная палочка",
+                "/items/50-wand/", chargedBlocks);
+        check("android charged item detected automatically",
+                cw1.chargesEnabled && !cw1.chargesManual
+                        && cw1.chargesCurrent == 0 && cw1.chargesMax == 7
+                        && "0/7".equals(
+                                cqStore.characterItemChargesText(cw1)));
+        Store.CharacterItem cw2 = cqStore.addCharacterItem("Ария", "50",
+                "Волшебная палочка", "/items/50-wand/",
+                cTypes, cRarities, cAttune);
+        check("android duplicate instances independent",
+                cw2 != null && cw2.chargesEnabled && cw2.chargesCurrent == 0
+                        && cw2.chargesMax == 7
+                        && !cw1.id.equals(cw2.id));
+        cqStore.setCharacterItemChargesCurrent("Ария", cw1.id, 3);
+        check("android current charges update selected instance only",
+                cw1.chargesCurrent == 3 && cw2.chargesCurrent == 0);
+        check("android charges clamp to maximum",
+                cqStore.setCharacterItemChargesCurrent(
+                        "Ария", cw1.id, 20).chargesCurrent == 7);
+        cqStore.setCharacterItemChargesCurrent("Ария", cw1.id, 3);
+        cqStore.setCharacterItemChargesEnabled("Ария", cw1.id, false);
+        check("android manual disable isolated",
+                !cw1.chargesEnabled && cw1.chargesManual
+                        && cw2.chargesEnabled);
+        cqStore.cacheMagicItem("50", "Волшебная палочка",
+                "/items/50-wand/", chargedBlocks);
+        check("android reparse keeps manual disable",
+                !cw1.chargesEnabled && cw2.chargesEnabled);
+        Store.CharacterItem cw1Enabled = cqStore
+                .setCharacterItemChargesEnabled("Ария", cw1.id, true);
+        check("android manual enable starts from zero keeps maximum",
+                cw1Enabled != null && cw1Enabled.chargesEnabled
+                        && cw1Enabled.chargesManual
+                        && cw1Enabled.chargesCurrent == 0
+                        && cw1Enabled.chargesMax == 7);
+        cqStore.setCharacterItemChargesCurrent("Ария", cw1.id, 5);
+        cqStore.setCharacterItemChargesEnabled("Ария", cw2.id, false);
+        Store.CharacterItem cwBoris = cqStore.addCharacterItem("Борис",
+                "50", "Волшебная палочка", "/items/50-wand/",
+                cTypes, cRarities, cAttune);
+        check("android other character isolated",
+                cwBoris != null && cwBoris.chargesEnabled
+                        && cwBoris.chargesCurrent == 0
+                        && cw1.chargesCurrent == 5);
+        Store.CharacterItem cPlain = cqStore.addCharacterItem("Ария", "51",
+                "Кольцо", "/items/51-ring/",
+                cTypes, cRarities, cAttune);
+        cqStore.cacheMagicItem("51", "Кольцо", "/items/51-ring/",
+                plainBlocks);
+        check("android unrecognized item has no counter",
+                !cPlain.chargesEnabled && cPlain.chargesMax == 0);
+        Store.CharacterItem cPlainOn = cqStore
+                .setCharacterItemChargesEnabled("Ария", cPlain.id, true);
+        check("android manual enable creates zero counter",
+                cPlainOn != null && cPlainOn.chargesEnabled
+                        && cPlainOn.chargesManual
+                        && cPlainOn.chargesCurrent == 0
+                        && cPlainOn.chargesMax == 0);
+        cqStore.setCharacterItemChargesCurrent("Ария", cPlain.id, 42);
+        check("android unknown maximum allows 0..99",
+                cqStore.setCharacterItemChargesCurrent(
+                        "Ария", cPlain.id, 150).chargesCurrent == 99);
+        Store cqReloaded = new Store(cqFile);
+        Store.CharacterItem rcw1 =
+                cqReloaded.getCharacterItem("Ария", cw1.id);
+        Store.CharacterItem rcw2 =
+                cqReloaded.getCharacterItem("Ария", cw2.id);
+        Store.CharacterItem rcPlain =
+                cqReloaded.getCharacterItem("Ария", cPlain.id);
+        check("android charges persist after reload",
+                rcw1 != null && rcw1.chargesEnabled
+                        && rcw1.chargesManual && rcw1.chargesCurrent == 5
+                        && rcw1.chargesMax == 7
+                        && rcw2 != null && !rcw2.chargesEnabled
+                        && rcw2.chargesManual
+                        && rcPlain != null && rcPlain.chargesEnabled
+                        && rcPlain.chargesCurrent == 99
+                        && rcPlain.chargesMax == 0);
+        cqReloaded.cacheMagicItem("50", "Волшебная палочка",
+                "/items/50-wand/", chargedBlocks);
+        check("android manual override survives reparse after reload",
+                !cqReloaded.getCharacterItem("Ария", cw2.id).chargesEnabled);
+        cqReloaded.deleteCharacterItem("Ария", cw1.id);
+        check("android deleting instance removes charges",
+                cqReloaded.getCharacterItem("Ария", cw1.id) == null
+                        && cqReloaded.getCharacterItem("Ария", cw2.id)
+                        != null);
+        cqReloaded.save();
+        JSONObject cqSaved = new JSONObject(new String(
+                Files.readAllBytes(cqFile.toPath()),
+                StandardCharsets.UTF_8));
+        JSONObject cqItemJson = cqSaved.optJSONArray("characters")
+                .optJSONObject(0).optJSONArray("items").optJSONObject(0);
+        check("android saved item has charges fields",
+                cqItemJson.has("charges_enabled")
+                        && cqItemJson.has("charges_manual")
+                        && cqItemJson.has("charges_current")
+                        && cqItemJson.has("charges_max")
+                        && cqItemJson.has("charges_max_manual"));
+
+        File cmFile = new File(backupDir, "character_charges_max.json");
+        Store cmStore = new Store(cmFile);
+        cmStore.createCharacter("Ария");
+        Store.CharacterItem cmItem = cmStore.addCharacterItem("Ария",
+                "60", "Палочка максимума", "/items/60-wand/",
+                cTypes, cRarities, cAttune);
+        cmStore.cacheMagicItem("60", "Палочка максимума",
+                "/items/60-wand/", chargedBlocks);
+        cmStore.setCharacterItemChargesCurrent("Ария", cmItem.id, 6);
+        Store.CharacterItem cmLowered = cmStore
+                .setCharacterItemChargesMax("Ария", cmItem.id, 5);
+        check("android manual max lowers max and clamps current",
+                cmLowered != null && cmLowered.chargesMax == 5
+                        && cmLowered.chargesMaxManual
+                        && cmLowered.chargesCurrent == 5);
+        Store.CharacterItem cmRaised = cmStore
+                .setCharacterItemChargesMax("Ария", cmItem.id, 10);
+        check("android manual max can be increased",
+                cmRaised != null && cmRaised.chargesMax == 10
+                        && cmRaised.chargesCurrent == 5);
+        Store.CharacterItem cmCleared = cmStore
+                .setCharacterItemChargesMax("Ария", cmItem.id, 0);
+        check("android zero max means unknown",
+                cmCleared != null && cmCleared.chargesMax == 0
+                        && cmCleared.chargesMaxManual
+                        && "5".equals(
+                                cmStore.characterItemChargesText(cmCleared)));
+        cmStore.cacheMagicItem("60", "Палочка максимума",
+                "/items/60-wand/", chargedBlocks);
+        check("android reparse does not overwrite manual max",
+                cmStore.getCharacterItem("Ария", cmItem.id).chargesMax == 0);
+        check("android manual max above 99 is capped",
+                cmStore.setCharacterItemChargesMax(
+                        "Ария", cmItem.id, 120).chargesMax == 99);
+        cmStore.setCharacterItemChargesMax("Ария", cmItem.id, 12);
+        cmStore.setCharacterItemChargesCurrent("Ария", cmItem.id, 9);
+        Store cmReloaded = new Store(cmFile);
+        Store.CharacterItem rcm =
+                cmReloaded.getCharacterItem("Ария", cmItem.id);
+        check("android manual max persists after reload",
+                rcm != null && rcm.chargesMax == 12
+                        && rcm.chargesMaxManual && rcm.chargesCurrent == 9);
+        cmReloaded.cacheMagicItem("60", "Палочка максимума",
+                "/items/60-wand/", chargedBlocks);
+        check("android manual max survives reparse after reload",
+                cmReloaded.getCharacterItem("Ария", cmItem.id).chargesMax
+                        == 12);
+        cmReloaded.setCharacterItemChargesEnabled(
+                "Ария", cmItem.id, false);
+        Store.CharacterItem rcmEnabled = cmReloaded
+                .setCharacterItemChargesEnabled("Ария", cmItem.id, true);
+        check("android toggle charges keeps manual max",
+                rcmEnabled != null && rcmEnabled.chargesEnabled
+                        && rcmEnabled.chargesMax == 12
+                        && rcmEnabled.chargesMaxManual);
 
         System.out.println("FAILURES " + failures);
         if (failures > 0) {

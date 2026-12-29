@@ -26,6 +26,11 @@ check('same version is not newer', not updates.is_newer('3.4.0', 'v3.4.0'))
 check('older version is not newer', not updates.is_newer('3.4.1', 'v3.4.0'))
 check('short version parsed', updates.parse_version('3.4') == (3, 4, 0))
 check('invalid version rejected', updates.parse_version('v3.beta') is None)
+check('release notes stay short before marker',
+      updates.release_notes('Коротко\n<!-- app-summary-end -->\nДлинно')
+      == 'Коротко')
+check('release notes fallback without marker',
+      updates.release_notes('  Текст  ') == 'Текст')
 
 payload = {
     'tag_name': 'v3.4.1',

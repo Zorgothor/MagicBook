@@ -247,6 +247,13 @@ def _draw_eye(draw, c, w):
     _circle(draw, 12.0, 12.0, 2.7, c, w)
 
 
+def _draw_tab(draw, c, w):
+    _line(draw, [(4.5, 9.0), (18.5, 9.0)], c, w)
+    _line(draw, [(15.0, 5.5), (18.5, 9.0), (15.0, 12.5)], c, w)
+    _line(draw, [(19.5, 15.0), (5.5, 15.0)], c, w)
+    _line(draw, [(9.0, 11.5), (5.5, 15.0), (9.0, 18.5)], c, w)
+
+
 ICONS = {
     "gear": _draw_gear,
     "book": _draw_book,
@@ -278,6 +285,7 @@ ICONS = {
     "bookmark": _draw_bookmark,
     "arrow_right": _draw_arrow_right,
     "eye": _draw_eye,
+    "tab": _draw_tab,
 }
 
 

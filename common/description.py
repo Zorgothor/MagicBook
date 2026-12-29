@@ -36,7 +36,7 @@ BLOCK_TABLE = "table"
 DICE_PATTERN = re.compile(
     r"(?<![\w])(\d{0,3})\s*[кk]\s*(\d{1,4})"
     r"(?:\s*([+\-−])\s*(\d{1,5}))?"
-    r"(?:\s*[×x]\s*(\d{1,4}))?(?![\w])",
+    r"(?:\s*[×x*]\s*(\d{1,5}))?(?![\w])",
     re.IGNORECASE,
 )
 
@@ -58,7 +58,7 @@ def parse_dice(text):
         bonus = -bonus
     if count <= 0 or sides <= 0 or count > 1000 or sides > 1000:
         return None
-    if multiplier <= 0 or multiplier > 100:
+    if multiplier <= 0 or multiplier > 10000:
         return None
     return {
         "count": count,
@@ -102,7 +102,8 @@ def split_dice_runs(runs):
             continue
         text = str(run.get("text") or "")
         if (not text or run.get("br") or run.get("creature")
-                or run.get("spell") or run.get("bestiary")):
+                or run.get("spell") or run.get("item")
+                or run.get("bestiary")):
             result.append(dict(run))
             continue
         position = 0
@@ -132,7 +133,26 @@ def split_dice_runs(runs):
 
 _CREATURE_PATH = re.compile(r"^/(?:homebrew/)?bestiary/\d[^/?#]*/?$", re.IGNORECASE)
 _SPELL_PATH = re.compile(r"^/(?:homebrew/)?spells/\d[^/?#]*/?$", re.IGNORECASE)
+_ITEM_PATH = re.compile(r"^/(?:homebrew/)?items/\d[^/?#]*/?$", re.IGNORECASE)
 _ABSOLUTE_URL = re.compile(r"^https?://([^/]+)(/.*)$", re.IGNORECASE)
+
+
+def _normalize_path(href, pattern):
+    value = unescape(str(href or "")).strip()
+    if value.startswith("//"):
+        value = "http:" + value
+    match = _ABSOLUTE_URL.match(value)
+    if match:
+        host = match.group(1).lower()
+        if host != "dnd.su" and not host.endswith(".dnd.su"):
+            return ""
+        value = match.group(2)
+    value = value.split("#", 1)[0]
+    if "?" in value:
+        return ""
+    if not pattern.match(value):
+        return ""
+    return value if value.endswith("/") else value + "/"
 
 
 def creature_path(href):
@@ -141,40 +161,34 @@ def creature_path(href):
     Ссылки-фильтры (например, /bestiary/?search=...) и ссылки на другие
     разделы сайта возвращают пустую строку.
     """
-    value = unescape(str(href or "")).strip()
-    if value.startswith("//"):
-        value = "http:" + value
-    match = _ABSOLUTE_URL.match(value)
-    if match:
-        host = match.group(1).lower()
-        if host != "dnd.su" and not host.endswith(".dnd.su"):
-            return ""
-        value = match.group(2)
-    value = value.split("#", 1)[0]
-    if "?" in value:
-        return ""
-    if not _CREATURE_PATH.match(value):
-        return ""
-    return value if value.endswith("/") else value + "/"
+    return _normalize_path(href, _CREATURE_PATH)
 
 
 def spell_path(href):
     """Нормализует ссылку на заклинание в путь вида /spells/307-light/."""
-    value = unescape(str(href or "")).strip()
-    if value.startswith("//"):
-        value = "http:" + value
-    match = _ABSOLUTE_URL.match(value)
+    return _normalize_path(href, _SPELL_PATH)
+
+
+def item_path(href):
+    """Нормализует ссылку на магический предмет: /items/2337-abracadabrus/."""
+    return _normalize_path(href, _ITEM_PATH)
+
+
+ITEM_ID_RE = re.compile(r"/items/(\d+)(?:[-/?#]|$)")
+ITEM_ID_RAW_RE = re.compile(r"^(\d+)(?:[-/?#]|$)")
+
+
+def item_id(value):
+    """Устойчивый числовой id магического предмета dnd.su."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    path = item_path(text)
+    match = ITEM_ID_RE.search(path or text)
     if match:
-        host = match.group(1).lower()
-        if host != "dnd.su" and not host.endswith(".dnd.su"):
-            return ""
-        value = match.group(2)
-    value = value.split("#", 1)[0]
-    if "?" in value:
-        return ""
-    if not _SPELL_PATH.match(value):
-        return ""
-    return value if value.endswith("/") else value + "/"
+        return match.group(1)
+    match = ITEM_ID_RAW_RE.match(text)
+    return match.group(1) if match else ""
 
 
 def creature_links(blocks):
@@ -265,6 +279,7 @@ def _flags(run):
         bool(run.get("sup")),
         str(run.get("creature") or ""),
         str(run.get("spell") or ""),
+        str(run.get("item") or ""),
         str(run.get("bestiary") or ""),
     )
 
@@ -294,6 +309,9 @@ def _clean_runs(raw):
         spell = str(run.get("spell") or "").strip()
         if spell:
             item["spell"] = spell
+        item_link = str(run.get("item") or "").strip()
+        if item_link:
+            item["item"] = item_link
         bestiary = str(run.get("bestiary") or "").strip()
         if bestiary:
             item["bestiary"] = bestiary
@@ -348,6 +366,7 @@ class _DescriptionParser(HTMLParser):
         self.creature_mode = bool(creature)
         self.creature_link = None
         self.spell_link = None
+        self.item_link = None
         self.bestiary_link = None
         self.skip_span = 0
         self.subsection = False
@@ -387,6 +406,8 @@ class _DescriptionParser(HTMLParser):
             run["creature"] = self.creature_link
         if self.spell_link:
             run["spell"] = self.spell_link
+        if self.item_link:
+            run["item"] = self.item_link
         if self.bestiary_link:
             run["bestiary"] = self.bestiary_link
         target.append(run)
@@ -469,8 +490,12 @@ class _DescriptionParser(HTMLParser):
                     spell = spell_path(href)
                     if spell:
                         self.spell_link = spell
-                    elif self.bestiary_link is None and is_bestiary_filter_href(href):
-                        self.bestiary_link = str(href).strip()
+                    else:
+                        item = item_path(href)
+                        if item:
+                            self.item_link = item
+                        elif self.bestiary_link is None and is_bestiary_filter_href(href):
+                            self.bestiary_link = str(href).strip()
             return
 
         if tag == "br":
@@ -568,6 +593,7 @@ class _DescriptionParser(HTMLParser):
         elif tag == "a":
             self.creature_link = None
             self.spell_link = None
+            self.item_link = None
             self.bestiary_link = None
         elif tag == "br":
             return
@@ -774,6 +800,9 @@ def _sanitize_runs(raw):
         spell = spell_path(run.get("spell"))
         if spell:
             item["spell"] = spell
+        item_ref = item_path(run.get("item"))
+        if item_ref:
+            item["item"] = item_ref
         bestiary = str(run.get("bestiary") or "").strip()
         if bestiary and is_bestiary_filter_href(bestiary):
             item["bestiary"] = bestiary

@@ -5,6 +5,7 @@ public class Run {
         boolean br;
         public String creature;
         public String spell;
+        public String item;
         public String bestiary;
         public Dice dice;
         public boolean italic;
@@ -15,6 +16,7 @@ public class Run {
             this.text = "";
             this.creature = "";
             this.spell = "";
+            this.item = "";
             this.bestiary = "";
         }
 
@@ -22,6 +24,7 @@ public class Run {
             this.text = "";
             this.creature = "";
             this.spell = "";
+            this.item = "";
             this.bestiary = "";
             this.text = text != null ? text : "";
         }
@@ -31,6 +34,7 @@ public class Run {
                     && this.sup == other.sup
                     && this.creature.equals(other.creature)
                     && this.spell.equals(other.spell)
+                    && this.item.equals(other.item)
                     && this.bestiary.equals(other.bestiary);
         }
     }

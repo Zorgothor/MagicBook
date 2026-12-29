@@ -21,7 +21,7 @@ public final class Dice {
     public static final Pattern DICE_PATTERN = Pattern.compile(
             "(?<![\\p{L}\\p{N}])(\\d{0,3})\\s*[кk]\\s*(\\d{1,4})"
                     + "(?:\\s*([+\\-−])\\s*(\\d{1,5}))?"
-                    + "(?:\\s*[×x]\\s*(\\d{1,4}))?"
+                    + "(?:\\s*[×x*]\\s*(\\d{1,5}))?"
                     + "(?![\\p{L}\\p{N}])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final SecureRandom DICE_RANDOM = new SecureRandom();
@@ -46,7 +46,7 @@ public final class Dice {
             int multiplier = match.group(5) == null
                     ? 1 : Integer.parseInt(match.group(5));
             if (count <= 0 || sides <= 0 || count > 1000 || sides > 1000
-                    || multiplier <= 0 || multiplier > 100) {
+                    || multiplier <= 0 || multiplier > 10000) {
                 return null;
             }
             return new Dice(count, sides, bonus, multiplier);
@@ -78,7 +78,13 @@ public final class Dice {
                 critical = true;
             }
         }
-        return new DiceRoll(total * dice.multiplier + dice.bonus, critical);
+        long result = (long) total * dice.multiplier + dice.bonus;
+        if (result > Integer.MAX_VALUE) {
+            result = Integer.MAX_VALUE;
+        } else if (result < Integer.MIN_VALUE) {
+            result = Integer.MIN_VALUE;
+        }
+        return new DiceRoll((int) result, critical);
     }
 
     public static int rollDice(Dice dice) {
@@ -96,7 +102,9 @@ public final class Dice {
             }
             String text = run.text == null ? "" : run.text;
             if (text.isEmpty() || run.br || !run.creature.isEmpty()
-                    || !run.spell.isEmpty() || !run.bestiary.isEmpty()) {
+                    || !run.spell.isEmpty()
+                    || (run.item != null && !run.item.isEmpty())
+                    || !run.bestiary.isEmpty()) {
                 result.add(run);
                 continue;
             }
@@ -132,6 +140,7 @@ public final class Dice {
         copy.sup = source.sup;
         copy.creature = source.creature;
         copy.spell = source.spell;
+        copy.item = source.item != null ? source.item : "";
         copy.bestiary = source.bestiary;
         copy.dice = dice;
         return copy;

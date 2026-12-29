@@ -71,6 +71,10 @@ def configure_root(root):
     root.configure(bg=COVER_DARK)
     root.option_add("*Font", FONT_BODY)
     root.option_add("*TCombobox*Listbox.font", FONT_BODY)
+    root.option_add("*TCombobox*Listbox.background", PAGE_LIGHT)
+    root.option_add("*TCombobox*Listbox.foreground", INK)
+    root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+    root.option_add("*TCombobox*Listbox.selectForeground", SELECT_FG)
     try:
         icon = tk.PhotoImage(data=ICON_BASE64)
         root.iconphoto(True, icon)
@@ -111,6 +115,24 @@ def configure_root(root):
         "Book.Horizontal.TScrollbar",
         background=[("active", GOLD)],
         arrowcolor=[("active", INK)],
+    )
+    style.configure(
+        "Book.TCombobox",
+        fieldbackground=PAGE_LIGHT,
+        background=PAGE_ALT,
+        foreground=ACCENT_DARK,
+        arrowcolor=GOLD_DARK,
+        bordercolor=GOLD_DARK,
+        lightcolor=GOLD_DARK,
+        darkcolor=GOLD_DARK,
+        padding=2,
+    )
+    style.map(
+        "Book.TCombobox",
+        fieldbackground=[("readonly", PAGE_LIGHT)],
+        foreground=[("readonly", ACCENT_DARK)],
+        selectbackground=[("readonly", PAGE_LIGHT)],
+        selectforeground=[("readonly", ACCENT_DARK)],
     )
 
 
@@ -248,6 +270,37 @@ def eyebrow(master, text, bg=PAGE, color=GOLD_DARK):
     return tk.Label(
         master, text=str(text).upper(), font=FONT_EYEBROW,
         bg=bg, fg=color,
+    )
+
+
+def configure_magic_items_tree(master, rowheight=32):
+    """Единый стиль таблиц магических предметов (каталог и персонаж)."""
+    style = ttk.Style(master)
+    style.configure(
+        "MagicItems.Treeview",
+        background=PAGE_LIGHT,
+        fieldbackground=PAGE_LIGHT,
+        foreground=INK,
+        rowheight=scaled(master, rowheight),
+        font=FONT_BODY,
+        bordercolor=GOLD_DARK,
+    )
+    style.configure(
+        "MagicItems.Treeview.Heading",
+        background=ACCENT_DARK,
+        foreground=SELECT_FG,
+        font=FONT_TINY,
+        relief="flat",
+        padding=(8, 7),
+    )
+    style.map(
+        "MagicItems.Treeview",
+        background=[("selected", ACCENT)],
+        foreground=[("selected", SELECT_FG)],
+    )
+    style.map(
+        "MagicItems.Treeview.Heading",
+        background=[("active", ACCENT)],
     )
 
 

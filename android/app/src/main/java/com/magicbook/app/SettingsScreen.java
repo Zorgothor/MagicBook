@@ -192,7 +192,7 @@ final class SettingsScreen {
                     11.5f, Ui.DANGER),
                     Ui.margins(host, -1, -2, 0.0f, 2.0f, 0.0f, 6.0f));
         }
-        String notes = release.body == null ? "" : release.body.trim();
+        String notes = UpdateService.releaseNotes(release.body);
         if (!notes.isEmpty()) {
             content.addView(Ui.eyebrow(host, "Что нового", Ui.INK_SOFT));
             TextView notesView = Ui.text(host, notes, 13.0f, Ui.INK);

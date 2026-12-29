@@ -3,15 +3,14 @@
 import json
 import re
 import urllib.request
-from html import unescape
 
 from description import blocks_from_creature_html, blocks_from_html, creature_path
+from dnd_parsing import article_html, page_name
+from net import CONNECTION_ERROR_TEXT, USER_AGENT, download as _download
 from spells import Spell
 
 SPELLS_URL = "https://dnd.su/spells/"
 SPELLS_DATA_URL = "https://dnd.su/piece/spells/index-list/"
-CONNECTION_ERROR_TEXT = "Не удалось подключиться к dnd.su"
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 CREATURE_SITES = ("https://5e14.dnd.su", "https://dnd.su")
 
 
@@ -23,12 +22,6 @@ def check_internet(timeout=5.0):
         return True
     except Exception:
         return False
-
-
-def _download(url, timeout):
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", errors="ignore")
 
 
 def fetch_spells(timeout=20):
@@ -87,35 +80,14 @@ def fetch_spell_description(link, timeout=20):
     except Exception:
         return False, []
 
-    match = re.search(
-        r'<div class="card__body new-article"[^>]*>(.*?)</div>\s*<div class="card__footer">',
-        page,
-        re.DOTALL,
-    )
+    match = article_html(page)
     if not match:
         return False, []
 
-    blocks = blocks_from_html(match.group(1))
+    blocks = blocks_from_html(match)
     if not blocks:
         return False, []
     return True, blocks
-
-
-def _creature_name(page):
-    """Имя существа из заголовка страницы бестиария."""
-    match = re.search(r'<span[^>]*data-copy="([^"]+)"', page, re.DOTALL)
-    if not match:
-        match = re.search(r"<h1[^>]*>(.*?)</h1>", page, re.DOTALL)
-    if not match:
-        match = re.search(r"<title[^>]*>(.*?)</title>", page, re.DOTALL)
-    if not match:
-        return ""
-    name = unescape(re.sub(r"<[^>]+>", " ", match.group(1)))
-    name = re.sub(r"\s+", " ", name).strip()
-    for separator in (" — ", " – ", " / "):
-        if separator in name:
-            name = name.split(separator, 1)[0].strip()
-    return name
 
 
 def fetch_creature(path, timeout=20, sites=CREATURE_SITES):
@@ -134,16 +106,12 @@ def fetch_creature(path, timeout=20, sites=CREATURE_SITES):
             page = _download(site + key, timeout)
         except Exception:
             continue
-        match = re.search(
-            r'<div class="card__body new-article"[^>]*>(.*?)</div>\s*<div class="card__footer">',
-            page,
-            re.DOTALL,
-        )
+        match = article_html(page)
         if not match:
             continue
-        blocks = blocks_from_creature_html(match.group(1))
+        blocks = blocks_from_creature_html(match)
         if not blocks:
             continue
-        name = _creature_name(page) or key
+        name = page_name(page) or key
         return True, {"name": name, "link": key, "blocks": blocks}
     return False, None

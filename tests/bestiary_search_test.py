@@ -6,6 +6,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
 sys.path.insert(0, PROJECT)
+sys.path.insert(0, os.path.join(PROJECT, 'common'))
 sys.path.insert(0, os.path.join(PROJECT, 'sections', 'bestiary'))
 sys.dont_write_bytecode = True
 

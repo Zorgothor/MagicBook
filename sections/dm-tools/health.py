@@ -6,7 +6,7 @@ import threading
 import bestiary_api
 from description import creature_hit_points, creature_path
 from scene_model import *
-from scene_model import _scene_int, _base_creature_name
+from scene_model import _scene_int
 
 
 class HealthMixin:

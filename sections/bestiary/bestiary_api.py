@@ -8,13 +8,14 @@
 import html as html_module
 import json
 import re
-import urllib.request
 from dataclasses import dataclass
+
+from dnd_parsing import parse_filter_items, parse_options_map, strip_tags
+from net import CONNECTION_ERROR_TEXT, USER_AGENT, download as _download
+from text_search import matches_name, normalize_name  # noqa: F401
 
 BESTIARY_PAGE_URL = "https://dnd.su/bestiary/"
 BESTIARY_LIST_URL = "https://dnd.su/piece/bestiary/index-list/?content=multiverse"
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-CONNECTION_ERROR_TEXT = "Не удалось подключиться к dnd.su"
 
 _ITEM_BLOCK = "<div class='col list-item__beast"
 
@@ -57,43 +58,6 @@ class Bestiary:
 _cache = None
 
 
-def _download(url, timeout):
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", errors="ignore")
-
-
-def _strip_tags(value):
-    return html_module.unescape(re.sub(r"<[^>]+>", " ", value or "")).strip()
-
-
-def _parse_options_map(page, name):
-    """Соответствие кодов фильтра (size/type) их названиям с dnd.su."""
-    match = re.search(
-        r'name="' + re.escape(name) + r'"[^>]*data-list="([^"]+)"',
-        page,
-        re.DOTALL,
-    )
-    if not match:
-        return {}, ()
-    try:
-        groups = json.loads(html_module.unescape(match.group(1)))
-    except Exception:
-        return {}, ()
-    by_code = {}
-    order = []
-    for group in groups:
-        for item in group.get("list", []):
-            code = str(item.get("value", "")).strip()
-            title = str(item.get("title", "")).strip()
-            if not code or not title:
-                continue
-            by_code[code] = title
-            if title not in order:
-                order.append(title)
-    return by_code, tuple(order)
-
-
 def _parse_danger_map(page):
     """Коды фильтра danger (10, 11, ...) -> реальные значения CR."""
     match = re.search(
@@ -118,20 +82,6 @@ def _parse_danger_map(page):
     return by_code
 
 
-def _parse_filter_items(fragment):
-    match = re.search(
-        r"window\.filterItems\s*=\s*(\{.*?\});?\s*</script>",
-        fragment,
-        re.DOTALL,
-    )
-    if not match:
-        return {}
-    try:
-        return json.loads(match.group(1))
-    except Exception:
-        return {}
-
-
 def _parse_creatures(fragment, size_by_code, type_by_code, filter_items):
     creatures = []
     for chunk in fragment.split(_ITEM_BLOCK)[1:]:
@@ -149,7 +99,7 @@ def _parse_creatures(fragment, size_by_code, type_by_code, filter_items):
         )
         if not (id_match and letter_match and title_match and link_match and cr_match):
             continue
-        name = re.sub(r"\s+", " ", _strip_tags(title_match.group(1))).strip()
+        name = re.sub(r"\s+", " ", strip_tags(title_match.group(1))).strip()
         if not name:
             continue
         creature_id = id_match.group(1)
@@ -188,30 +138,6 @@ def _parse_creatures(fragment, size_by_code, type_by_code, filter_items):
     return creatures
 
 
-def normalize_name(name):
-    """Ключ русской алфавитной сортировки (ё стоит рядом с е)."""
-    value = str(name or "").casefold().replace("ё", "е")
-    return re.sub(r"^[^0-9a-zа-я]+", "", value)
-
-
-def matches_name(name, query):
-    """Проверяет, что в названии есть все слова запроса.
-
-    Порядок слов и регистр не важны: "дракон красный" найдёт
-    "Древний Красный Дракон". Сравнение идёт по подстроке, поэтому
-    запрос может быть любым словом названия, а не только его началом.
-    """
-    value = str(name or "").casefold().replace("ё", "е")
-    tokens = [
-        token.replace("ё", "е")
-        for token in str(query or "").casefold().split()
-        if token
-    ]
-    if not tokens:
-        return True
-    return all(token in value for token in tokens)
-
-
 def cr_sort_key(cr):
     """Сортировка CR: числа по возрастанию, неизвестные значения в конце."""
     value = str(cr or "").strip()
@@ -236,10 +162,10 @@ def fetch_bestiary(timeout=25):
     except Exception:
         return False, None
 
-    size_by_code, size_order = _parse_options_map(page, "size")
-    type_by_code, type_order = _parse_options_map(page, "type")
+    size_by_code, size_order = parse_options_map(page, "size")
+    type_by_code, type_order = parse_options_map(page, "type")
     cr_by_code = _parse_danger_map(page)
-    filter_items = _parse_filter_items(fragment)
+    filter_items = parse_filter_items(fragment)
     creatures = _parse_creatures(
         fragment, size_by_code, type_by_code, filter_items
     )
@@ -291,7 +217,7 @@ def fetch_filtered_links(url, timeout=20):
             r'itemprop="name"[^>]*>(.*?)</h2>', chunk, re.DOTALL
         )
         if title:
-            value = _strip_tags(title.group(1))
+            value = strip_tags(title.group(1))
             value = value.split("[", 1)[0].strip()
             if value:
                 names.add(value.casefold().replace("ё", "е"))

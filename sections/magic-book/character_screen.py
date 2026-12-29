@@ -4,7 +4,6 @@ import tkinter as tk
 from tkinter import ttk
 
 import theme
-from description_view import DescriptionView
 from spells import (ALL_FILTER, CURSE_FILTER, filter_spells,
                     level_sections, sorted_sections)
 from ui_constants import DESCRIPTION_HINT
@@ -12,15 +11,25 @@ from ui_constants import DESCRIPTION_HINT
 
 class CharacterScreenMixin:
     def _build_character_screen(self, name):
-        if self.main_frame is not None:
-            self.main_frame.destroy()
-            self.main_frame = None
-        if self.character_frame is not None:
-            self.character_frame.destroy()
-        self.current_character = name
-        self.selected_spell = None
-        self.character_frame, page = theme.book_page(self.root)
+        if getattr(self, "character_view", "spells") == "items":
+            self._build_character_items_screen(name)
+            return
+        self._build_character_spells_screen(name)
 
+    def _switch_to_character_items(self):
+        if not self.current_character:
+            return
+        self.character_view = "items"
+        self._build_character_screen(self.current_character)
+
+    def _switch_to_character_spells(self):
+        if not self.current_character:
+            return
+        self.character_view = "spells"
+        self._build_character_screen(self.current_character)
+
+    def _build_character_header(self, page, name, subtitle, action_text,
+                                action_command, toggle_text, toggle_command):
         header = tk.Frame(page, bg=theme.PAGE)
         header.pack(fill="x", padx=28, pady=(14, 2))
         header.grid_columnconfigure(0, weight=1, uniform="side")
@@ -50,12 +59,12 @@ class CharacterScreenMixin:
             highlightbackground=theme.PAGE, fg=theme.ACCENT,
         ).pack(side="left", padx=(4, 0))
         tk.Label(
-            title_box, text="заклинания персонажа", font=theme.FONT_TINY,
+            title_box, text=subtitle, font=theme.FONT_TINY,
             bg=theme.PAGE, fg=theme.INK_SOFT,
         ).pack()
         add_button = theme.BookButton(
-            header, text="Добавить заклинание", icon="plus",
-            command=self._open_spell_search,
+            header, text=action_text, icon="plus",
+            command=action_command,
         )
         add_button.grid(row=0, column=2, sticky="e")
 
@@ -69,7 +78,31 @@ class CharacterScreenMixin:
         header.bind("<Configure>", resize_title, add="+")
         header.after_idle(resize_title)
 
+        toggle_row = tk.Frame(page, bg=theme.PAGE)
+        toggle_row.pack(fill="x", padx=28, pady=(4, 0))
+        theme.GhostButton(
+            toggle_row, text=toggle_text, icon="tab",
+            command=toggle_command,
+            font=theme.FONT_SMALL, padx=10, pady=5,
+        ).pack(side="left")
+
         theme.hline(page, padx=28, pady=(8, 4))
+        return header
+
+    def _build_character_spells_screen(self, name):
+        if self.main_frame is not None:
+            self.main_frame.destroy()
+            self.main_frame = None
+        if self.character_frame is not None:
+            self.character_frame.destroy()
+        self.current_character = name
+        self.selected_spell = None
+        self.character_frame, page = theme.book_page(self.root)
+        self._build_character_header(
+            page, name, "заклинания персонажа",
+            "Добавить заклинание", self._open_spell_search,
+            "Магические предметы", self._switch_to_character_items,
+        )
 
         filter_card = tk.Frame(
             page, bg=theme.PAGE_ALT,
@@ -387,6 +420,7 @@ class CharacterScreenMixin:
             return
         self.manager.delete_character(name)
         self.current_character = None
+        self.character_view = "spells"
         self.selected_spell = None
         self._build_main_screen()
 

@@ -2,7 +2,6 @@ package com.magicbook.app;
 
 import com.magicbook.app.ui.Ui;
 import com.magicbook.app.ui.Motion;
-import com.magicbook.app.ui.FlowLayout;
 import com.magicbook.app.ui.BookDialog;
 import com.magicbook.app.ui.SpellSheet;
 import com.magicbook.app.ui.SpellRowsAdapter;
@@ -10,9 +9,11 @@ import com.magicbook.app.ui.SuggestionsAdapter;
 import com.magicbook.app.data.Store;
 import com.magicbook.app.data.Spell;
 import com.magicbook.app.api.DndApi;
+import com.magicbook.app.api.MagicItemsApi;
 import com.magicbook.app.api.UpdateService;
 import com.magicbook.app.screens.BestiaryScreen;
 import com.magicbook.app.screens.DmToolsScreen;
+import com.magicbook.app.screens.MagicItemsScreen;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -29,7 +30,6 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.Window;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
@@ -70,10 +70,14 @@ public class MainActivity extends Activity {
     FrameLayout bookContainer;
     FrameLayout bestiaryContainer;
     BestiaryScreen bestiaryScreen;
+    FrameLayout magicItemsContainer;
+    MagicItemsScreen magicItemsScreen;
     FrameLayout dmToolsContainer;
     DmToolsScreen dmToolsScreen;
     String pendingSceneId = "";
     final Map<String, TextView> sectionChips = new HashMap();
+    LinearLayout sectionMenu;
+    boolean sectionMenuOpen = false;
     String currentSection = "magic-book";
     SpellRowsAdapter rowsAdapter;
     SpellSheet sheet;
@@ -98,6 +102,8 @@ public class MainActivity extends Activity {
     boolean updateChecked;
     final Set<String> creatureLoading = new LinkedHashSet();
     final Set<String> sceneHpLoading = new LinkedHashSet();
+    final Set<String> itemDetailsLoading = new LinkedHashSet();
+    final Set<String> itemDetailsAttempted = new LinkedHashSet();
     final Map<String, Integer> creatureHpCache = new HashMap();
     boolean allSelected = true;
     final Set<String> selectedSections = new LinkedHashSet();
@@ -179,13 +185,29 @@ public class MainActivity extends Activity {
                         0.0f, 3.0f, 0.0f, 2.0f));
         titleLayer.addView(titleColumn, new FrameLayout.LayoutParams(-1, -2));
 
-        TextView settings = Ui.iconButton(this, "⚙", "gear",
+        TextView menu = Ui.iconButton(this, "Разделы", "menu",
+                Ui.GOLD_LIGHT, 24.0f, 46.0f, Ui.COVER_MID, Ui.COVER_LIGHT,
+                Ui.GOLD_DARK);
+        menu.setContentDescription("Разделы");
+        menu.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                toggleSectionMenu();
+            }
+        });
+        FrameLayout.LayoutParams menuParams = new FrameLayout.LayoutParams(
+                -2, -2, Gravity.TOP | Gravity.START);
+        menuParams.topMargin = Ui.dp(this, 8.0f);
+        titleLayer.addView(menu, menuParams);
+
+        TextView settings = Ui.iconButton(this, "Настройки", "gear",
                 Ui.GOLD_LIGHT, 24.0f, 46.0f, Ui.COVER_MID, Ui.COVER_LIGHT,
                 Ui.GOLD_DARK);
         settings.setContentDescription("Настройки");
         settings.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
+                closeSectionMenu();
                 showSettings();
             }
         });
@@ -194,15 +216,6 @@ public class MainActivity extends Activity {
         settingsParams.topMargin = Ui.dp(this, 8.0f);
         titleLayer.addView(settings, settingsParams);
         header.addView(titleLayer, new LinearLayout.LayoutParams(-1, -2));
-
-        FlowLayout tabs = new FlowLayout(this, Ui.dp(this, 6.0f),
-                Ui.dp(this, 5.0f), true);
-        tabs.setPadding(Ui.dp(this, 4.0f), Ui.dp(this, 8.0f),
-                Ui.dp(this, 4.0f), Ui.dp(this, 2.0f));
-        addSectionChip(tabs, "magic-book", "Книга заклинаний");
-        addSectionChip(tabs, "bestiary", "Бестиарий");
-        addSectionChip(tabs, "dm-tools", "Инструменты Мастера");
-        header.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
 
         View line = new View(this);
         line.setBackgroundColor(Ui.GOLD_DARK);
@@ -218,9 +231,11 @@ public class MainActivity extends Activity {
         this.pageHost.addView(this.screenHost, new LinearLayout.LayoutParams(-1, 0, 1.0f));
         this.bookContainer = new FrameLayout(this);
         this.bestiaryContainer = new FrameLayout(this);
+        this.magicItemsContainer = new FrameLayout(this);
         this.dmToolsContainer = new FrameLayout(this);
         this.screenHost.addView(this.bookContainer, new FrameLayout.LayoutParams(-1, -1));
         this.screenHost.addView(this.bestiaryContainer, new FrameLayout.LayoutParams(-1, -1));
+        this.screenHost.addView(this.magicItemsContainer, new FrameLayout.LayoutParams(-1, -1));
         this.screenHost.addView(this.dmToolsContainer, new FrameLayout.LayoutParams(-1, -1));
         this.bestiaryScreen = new BestiaryScreen(this, this.executor, this.main);
         this.bestiaryScreen.setSceneAdder(new BestiaryScreen.SceneAdder() {
@@ -230,38 +245,97 @@ public class MainActivity extends Activity {
             }
         });
         this.bestiaryContainer.addView(this.bestiaryScreen, new FrameLayout.LayoutParams(-1, -1));
+        this.magicItemsScreen = new MagicItemsScreen(this, this.executor, this.main);
+        this.magicItemsContainer.addView(this.magicItemsScreen, new FrameLayout.LayoutParams(-1, -1));
         this.dmToolsScreen = new DmToolsScreen(this, this.store);
         this.dmToolsContainer.addView(this.dmToolsScreen, new FrameLayout.LayoutParams(-1, -1));
         this.bestiaryContainer.setVisibility(8);
+        this.magicItemsContainer.setVisibility(8);
         this.dmToolsContainer.setVisibility(8);
         this.bookContainer.setVisibility(0);
+
+        this.sectionMenu = buildSectionMenu();
+        this.sectionMenu.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sectionMenuParams = new FrameLayout.LayoutParams(
+                -1, -2, Gravity.TOP);
+        int menuMargin = Ui.dp(this, 2.0f);
+        sectionMenuParams.setMargins(menuMargin, menuMargin, menuMargin, 0);
+        this.screenHost.addView(this.sectionMenu, sectionMenuParams);
     }
 
-    private void addSectionChip(ViewGroup parent, final String key, String label) {
+    private LinearLayout buildSectionMenu() {
+        LinearLayout menu = column();
+        menu.setBackground(Ui.rounded(Ui.COVER_DARK, Ui.GOLD_DARK,
+                Ui.dp(this, 1.0f), Ui.dp(this, 10.0f)));
+        int pad = Ui.dp(this, 7.0f);
+        menu.setPadding(pad, pad, pad, pad);
+        menu.setClickable(true);
+        menu.setElevation(Ui.dp(this, 8.0f));
+        addSectionMenuItem(menu, "magic-book", "Книга заклинаний");
+        addSectionMenuItem(menu, "bestiary", "Бестиарий");
+        addSectionMenuItem(menu, "magic-items", "Магические предметы");
+        addSectionMenuItem(menu, "dm-tools", "Инструменты Мастера");
+        return menu;
+    }
+
+    private void addSectionMenuItem(LinearLayout parent, final String key,
+                                    String label) {
         String icon = "magic-book".equals(key) ? "book"
-                : ("bestiary".equals(key) ? "paw" : "map");
-        TextView chip = Ui.navChip(this, label, "magic-book".equals(key), icon);
-        chip.setTextSize(2, 11.5f);
-        chip.setOnClickListener(new View.OnClickListener() { // from class: com.magicbook.app.MainActivity.1
+                : ("bestiary".equals(key) ? "paw"
+                : ("magic-items".equals(key) ? "diamond" : "map"));
+        TextView item = Ui.navChip(this, label, "magic-book".equals(key), icon);
+        item.setTextSize(2, 13.0f);
+        item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        item.setPadding(Ui.dp(this, 12.0f), Ui.dp(this, 10.0f),
+                Ui.dp(this, 12.0f), Ui.dp(this, 10.0f));
+        item.setMinHeight(Ui.dp(this, 42.0f));
+        item.setOnClickListener(new View.OnClickListener() { // from class: com.magicbook.app.MainActivity.1
             @Override // android.view.View.OnClickListener
             public void onClick(View view) {
                 MainActivity.this.showSection(key);
             }
         });
-        this.sectionChips.put(key, chip);
-        parent.addView(chip, new ViewGroup.LayoutParams(-2, -2));
+        this.sectionChips.put(key, item);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        if (parent.getChildCount() > 0) {
+            params.topMargin = Ui.dp(this, 6.0f);
+        }
+        parent.addView(item, params);
+    }
+
+    private void toggleSectionMenu() {
+        setSectionMenuOpen(!this.sectionMenuOpen);
+    }
+
+    private void closeSectionMenu() {
+        if (this.sectionMenuOpen) {
+            setSectionMenuOpen(false);
+        }
+    }
+
+    private void setSectionMenuOpen(boolean open) {
+        this.sectionMenuOpen = open;
+        if (this.sectionMenu != null) {
+            this.sectionMenu.setVisibility(open ? View.VISIBLE : View.GONE);
+        }
     }
 
     void showSection(String key) {
+        closeSectionMenu();
         String previous = this.currentSection;
         if (!"bestiary".equals(key) && this.bestiaryScreen != null
                 && this.bestiaryScreen.pickActive()) {
             this.bestiaryScreen.cancelPick();
             this.pendingSceneId = "";
         }
+        if ("magic-items".equals(previous) && !"magic-items".equals(key)
+                && this.magicItemsScreen != null) {
+            this.magicItemsScreen.cancelAssign();
+        }
         this.currentSection = key;
         this.bookContainer.setVisibility("magic-book".equals(key) ? 0 : 8);
         this.bestiaryContainer.setVisibility("bestiary".equals(key) ? 0 : 8);
+        this.magicItemsContainer.setVisibility("magic-items".equals(key) ? 0 : 8);
         this.dmToolsContainer.setVisibility("dm-tools".equals(key) ? 0 : 8);
         for (Map.Entry<String, TextView> entry : this.sectionChips.entrySet()) {
             Ui.applyNavChip(entry.getValue(), entry.getKey().equals(key));
@@ -269,13 +343,17 @@ public class MainActivity extends Activity {
         if ("bestiary".equals(key) && this.bestiaryScreen != null) {
             this.bestiaryScreen.onShown();
         }
+        if ("magic-items".equals(key) && this.magicItemsScreen != null) {
+            this.magicItemsScreen.onShown();
+        }
         if ("dm-tools".equals(key) && this.dmToolsScreen != null) {
             this.dmToolsScreen.onShown();
         }
         if (previous != null && !previous.equals(key)) {
             Motion.sectionIn("magic-book".equals(key) ? this.bookContainer
                     : ("bestiary".equals(key) ? this.bestiaryContainer
-                    : this.dmToolsContainer));
+                    : ("magic-items".equals(key) ? this.magicItemsContainer
+                    : this.dmToolsContainer)));
         }
         hideKeyboard();
     }
@@ -511,6 +589,169 @@ public class MainActivity extends Activity {
         this.descriptions.openCreature(path);
     }
 
+    public void openMagicItem(String identifier) {
+        showSection("magic-items");
+        if (this.magicItemsScreen != null) {
+            this.magicItemsScreen.openItem(identifier);
+        }
+    }
+
+    public String getCurrentCharacter() {
+        return this.currentCharacter;
+    }
+
+    public void openCharacterItemOverlay(String characterName,
+                                         String instanceId,
+                                         String identifier) {
+        if (this.magicItemsScreen != null) {
+            this.magicItemsScreen.openItemForInstance(
+                    characterName, instanceId, identifier);
+        }
+    }
+
+    public void openCharacterItems(String characterName) {
+        if (characterName == null) {
+            return;
+        }
+        showSection("magic-book");
+        if (this.book != null) {
+            this.book.showCharacterItems(characterName);
+        }
+    }
+
+    public void openMagicItemsForCharacter(String characterName) {
+        if (characterName == null || characterName.trim().isEmpty()) {
+            return;
+        }
+        final String name = characterName.trim();
+        showSection("magic-items");
+        if (this.magicItemsScreen != null) {
+            this.magicItemsScreen.startAssign(name, new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.this.openCharacterItems(name);
+                }
+            });
+        }
+    }
+
+    public Store.CharacterItem assignMagicItem(String characterName,
+                                               MagicItemsApi.Item item) {
+        if (item == null) {
+            return null;
+        }
+        Store.CharacterItem instance = this.store.addCharacterItem(
+                characterName, item.id, item.name, item.link,
+                item.types, item.rarities, item.attunements);
+        if (instance == null) {
+            return null;
+        }
+        MagicItemsApi.Details details = MagicItemsApi.cachedDetails(item.id);
+        if (details != null && details.blocks != null
+                && !details.blocks.isEmpty()) {
+            this.store.cacheMagicItem(item.id, item.name, item.link,
+                    details.blocks);
+        } else {
+            ensureItemDetails(item.id);
+        }
+        if (this.book != null) {
+            this.book.notifyCharacterItemsChanged(characterName);
+        }
+        return instance;
+    }
+
+    public Store.MagicItemInfo storedMagicItem(String itemId) {
+        return this.store.getMagicItemInfo(itemId);
+    }
+
+    public Store.CharacterItem getCharacterItem(String characterName,
+                                                String instanceId) {
+        return this.store.getCharacterItem(characterName, instanceId);
+    }
+
+    public Store.CharacterItem setCharacterItemChargesEnabled(
+            String characterName, String instanceId, boolean enabled) {
+        Store.CharacterItem updated = this.store
+                .setCharacterItemChargesEnabled(
+                        characterName, instanceId, enabled);
+        if (updated != null && this.book != null) {
+            this.book.notifyCharacterItemsChanged(characterName);
+        }
+        return updated;
+    }
+
+    public void ensureCharacterItemDetails(String characterName) {
+        if (this.store == null || characterName == null) {
+            return;
+        }
+        List<Store.CharacterItem> items =
+                this.store.getCharacterItems(characterName);
+        for (Store.CharacterItem instance : items) {
+            if (instance != null) {
+                ensureItemDetails(instance.itemId);
+            }
+        }
+    }
+
+    private void ensureItemDetails(final String itemId) {
+        if (itemId == null || itemId.isEmpty()
+                || this.itemDetailsLoading.contains(itemId)
+                || this.itemDetailsAttempted.contains(itemId)) {
+            return;
+        }
+        Store.MagicItemInfo info = this.store.getMagicItemInfo(itemId);
+        if (info != null && info.blocks != null && !info.blocks.isEmpty()) {
+            return;
+        }
+        this.itemDetailsLoading.add(itemId);
+        runBackground(new Runnable() {
+            @Override
+            public void run() {
+                MagicItemsApi.Details loaded = null;
+                try {
+                    loaded = MagicItemsApi.getDetails(itemId);
+                } catch (Exception e) {
+                    loaded = null;
+                }
+                final MagicItemsApi.Details result = loaded;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        itemDetailsLoading.remove(itemId);
+                        itemDetailsAttempted.add(itemId);
+                        if (result != null && result.blocks != null
+                                && !result.blocks.isEmpty()) {
+                            cacheMagicItemDetails(
+                                    result.id == null || result.id.isEmpty()
+                                            ? itemId : result.id,
+                                    result.name, result.link,
+                                    result.blocks);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    public void cacheMagicItemDetails(String itemId, String name, String link,
+                                      List<DescriptionBlock> blocks) {
+        this.store.cacheMagicItem(itemId, name, link, blocks);
+        if (this.book != null && this.currentCharacter != null) {
+            this.book.notifyCharacterItemsChanged(this.currentCharacter);
+        }
+        if (this.magicItemsScreen != null) {
+            this.magicItemsScreen.refreshChargesState();
+        }
+    }
+
+    public void openBestiaryLink(String href) {
+        this.descriptions.showBestiaryLink(href);
+    }
+
+    public void openSpellDescription(String path, String name) {
+        this.descriptions.openSpellFromDescription(path, name);
+    }
+
     void loadCatalog(final Runnable onDone) {
         this.descriptions.loadCatalog(onDone);
     }
@@ -541,6 +782,10 @@ public class MainActivity extends Activity {
 
     @Override // android.app.Activity
     public void onBackPressed() {
+        if (this.sectionMenuOpen) {
+            closeSectionMenu();
+            return;
+        }
         if (this.bestiaryScreen != null && this.bestiaryScreen.pickActive()) {
             this.bestiaryScreen.cancelPick();
             String scene = this.pendingSceneId;
@@ -554,6 +799,10 @@ public class MainActivity extends Activity {
             return;
         }
         if (this.bestiaryScreen != null && this.bestiaryScreen.dismissOverlay()) {
+            return;
+        }
+        if (this.magicItemsScreen != null
+                && this.magicItemsScreen.dismissOverlay()) {
             return;
         }
         if (this.nestedSpellSheet != null && this.nestedSpellSheet.isShowing()) {

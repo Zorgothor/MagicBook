@@ -19,7 +19,6 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/* loaded from: classes2.dex */
 public final class DndApi {
     public static final String CONNECTION_ERROR_TEXT = "Не удалось подключиться к dnd.su";
     private static final String LIST_URL = "https://dnd.su/piece/spells/index-list/";
@@ -64,7 +63,6 @@ public final class DndApi {
             throw new IOException("Список заклинаний не найден");
         }
         try {
-            boolean z = true;
             JSONObject payload = new JSONObject(matcher.group(1));
             JSONArray cards = payload.optJSONArray("cards");
             List<Spell> spells = new ArrayList<>();
@@ -78,7 +76,8 @@ public final class DndApi {
                     String title = card.optString("title", "").trim();
                     if (!title.isEmpty()) {
                         String levelRaw = card.optString("level", "1").trim();
-                        boolean isCurse = (levelRaw.toLowerCase(Locale.ROOT).equals("заговор") || card.optInt("item_prefix", -1) == 0) ? z : false;
+                        boolean isCurse = levelRaw.toLowerCase(Locale.ROOT).equals("заговор")
+                                || card.optInt("item_prefix", -1) == 0;
                         if (isCurse) {
                             level = 0;
                         } else {
@@ -93,7 +92,6 @@ public final class DndApi {
                     }
                 }
                 i++;
-                z = true;
             }
             return spells;
         } catch (Exception exception) {
@@ -106,15 +104,23 @@ public final class DndApi {
             return null;
         }
         String data = download(absoluteUrl(link), 25);
-        Matcher matcher = BODY_PATTERN.matcher(data);
-        if (!matcher.find()) {
+        String body = articleBody(data);
+        if (body == null) {
             return null;
         }
-        List<DescriptionBlock> blocks = DescriptionBlock.fromHtml(matcher.group(1));
+        List<DescriptionBlock> blocks = DescriptionBlock.fromHtml(body);
         if (blocks.isEmpty()) {
             return null;
         }
         return blocks;
+    }
+
+    static String articleBody(String page) {
+        if (page == null) {
+            return null;
+        }
+        Matcher matcher = BODY_PATTERN.matcher(page);
+        return matcher.find() ? matcher.group(1) : null;
     }
 
     public static Creature fetchCreature(String path) throws IOException {
@@ -130,15 +136,14 @@ public final class DndApi {
         for (String site : sites) {
             try {
                 String data = download(site + key, 25);
-                Matcher matcher = BODY_PATTERN.matcher(data);
-                if (matcher.find()) {
-                    List<DescriptionBlock> blocks = DescriptionBlock.fromCreatureHtml(matcher.group(1));
-                    if (!blocks.isEmpty()) {
-                        String name = creatureName(data);
-                        return new Creature(name.isEmpty() ? key : name, key, blocks);
-                    }
-                } else {
+                String body = articleBody(data);
+                if (body == null) {
                     continue;
+                }
+                List<DescriptionBlock> blocks = DescriptionBlock.fromCreatureHtml(body);
+                if (!blocks.isEmpty()) {
+                    String name = pageName(data);
+                    return new Creature(name.isEmpty() ? key : name, key, blocks);
                 }
             } catch (IOException exception) {
                 error = exception;
@@ -151,6 +156,10 @@ public final class DndApi {
     }
 
     static String creatureName(String page) {
+        return pageName(page);
+    }
+
+    static String pageName(String page) {
         String source = page == null ? "" : page;
         Matcher matcher = COPY_PATTERN.matcher(source);
         if (!matcher.find()) {
@@ -340,6 +349,10 @@ public final class DndApi {
     private static String namedEntity(String entity) {
         char c;
         String lowerCase = entity.toLowerCase(Locale.ROOT);
+        if ("thinsp".equals(lowerCase) || "ensp".equals(lowerCase)
+                || "emsp".equals(lowerCase)) {
+            return " ";
+        }
         switch (lowerCase.hashCode()) {
             case -1220935388:
                 if (lowerCase.equals("hellip")) {

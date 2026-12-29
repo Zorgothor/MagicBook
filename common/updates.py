@@ -16,8 +16,17 @@ API_URL = ("https://api.github.com/repos/Zorgothor/MagicBook/"
            "releases/latest")
 USER_AGENT = "MagicBook-Updater/" + version.VERSION
 RELEASE_PAGE_PREFIX = "https://github.com/Zorgothor/MagicBook/releases/"
+SUMMARY_MARKER = "<!-- app-summary-end -->"
 
 _started = False
+
+
+def release_notes(body):
+    """Короткий текст для окна обновления из тела релиза GitHub."""
+    text = str(body or "").strip()
+    if SUMMARY_MARKER in text:
+        text = text.split(SUMMARY_MARKER, 1)[0].strip()
+    return text
 
 
 @dataclass
@@ -180,7 +189,7 @@ def show_update_dialog(root, current, release, asset):
             justify="left",
         ).pack(anchor="w", pady=(4, 0))
 
-    notes = str(release.body or "").strip()
+    notes = release_notes(release.body)
     if notes:
         theme.eyebrow(
             page, "Что нового", bg=theme.PAGE, color=theme.INK_SOFT,

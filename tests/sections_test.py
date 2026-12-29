@@ -59,8 +59,9 @@ for _ in range(8):
     time.sleep(0.03)
 
 check('plaque shown', 'MagicBook' in labels(root))
-check('three tabs', all(name in labels(root) for name in (
-    'Книга заклинаний', 'Бестиарий', 'Инструменты Мастера')))
+check('four tabs', all(name in labels(root) for name in (
+    'Книга заклинаний', 'Бестиарий', 'Магические предметы',
+    'Инструменты Мастера')))
 
 magic_frame = app.frames.get('magic-book')
 check('book section built', magic_frame is not None)
@@ -69,7 +70,7 @@ check('book visible', bool(labels(magic_frame)))
 
 chips = {str(widget.cget('text')): widget for widget in walk(root)
          if isinstance(widget, theme.ToggleChip)}
-check('tabs are clickable chips', len(chips) == 3)
+check('tabs are clickable chips', len(chips) == 4)
 if 'Бестиарий' in chips:
     chips['Бестиарий'].event_generate('<Button-1>')
     root.update()

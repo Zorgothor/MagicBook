@@ -35,6 +35,7 @@ public final class DescriptionBlock {
     private static final Pattern HEAD_LINE = Pattern.compile("^(Заговор|\\d+\\s*уровень).*");
     private static final Pattern CREATURE_PATH = Pattern.compile("(?i)^/(homebrew/)?bestiary/[0-9][^/?#]*/?$");
     private static final Pattern SPELL_PATH = Pattern.compile("(?i)^/(homebrew/)?spells/[0-9][^/?#]*/?$");
+    private static final Pattern ITEM_PATH = Pattern.compile("(?i)^/(homebrew/)?items/[0-9][^/?#]*/?$");
     private static final Pattern ABSOLUTE_URL = Pattern.compile("(?i)^(https?:)?//([^/]+)(/.*)$");
 
 
@@ -149,6 +150,29 @@ public final class DescriptionBlock {
     }
 
     public static String spellPath(String href) {
+        return normalizePath(href, SPELL_PATH);
+    }
+
+    public static String itemPath(String href) {
+        return normalizePath(href, ITEM_PATH);
+    }
+
+    public static String itemId(String value) {
+        String text = value == null ? "" : value.trim();
+        if (text.isEmpty()) {
+            return "";
+        }
+        String path = itemPath(text);
+        Matcher link = Pattern.compile("/items/(\\d+)(?:[-/?#]|$)")
+                .matcher(path.isEmpty() ? text : path);
+        if (link.find()) {
+            return link.group(1);
+        }
+        Matcher raw = Pattern.compile("^(\\d+)(?:[-/?#]|$)").matcher(text);
+        return raw.find() ? raw.group(1) : "";
+    }
+
+    private static String normalizePath(String href, Pattern pattern) {
         String host;
         String group;
         String value = href == null ? "" : href.trim();
@@ -176,7 +200,7 @@ public final class DescriptionBlock {
         if (hash >= 0) {
             value = value.substring(0, hash);
         }
-        if (value.indexOf(63) < 0 && SPELL_PATH.matcher(value).matches()) {
+        if (value.indexOf(63) < 0 && pattern.matcher(value).matches()) {
             return value.endsWith("/") ? value : value + "/";
         }
         return "";
@@ -450,6 +474,9 @@ public final class DescriptionBlock {
                         if (run.spell != null && !run.spell.isEmpty()) {
                             object.put("spell", run.spell);
                         }
+                        if (run.item != null && !run.item.isEmpty()) {
+                            object.put("item", run.item);
+                        }
                         if (run.bestiary != null && !run.bestiary.isEmpty()) {
                             object.put("bestiary", run.bestiary);
                         }
@@ -485,7 +512,7 @@ public final class DescriptionBlock {
             return null;
         }
         if (HEADING.equals(type)) {
-            String text = object.optString("text", "").trim();
+            String text = cleanLegacyText(object.optString("text", "")).trim();
             return text.isEmpty() ? null : heading(text);
         }
         if (LIST.equals(type)) {
@@ -513,7 +540,7 @@ public final class DescriptionBlock {
                     List<String> row = new ArrayList<>();
                     boolean any = false;
                     for (int j = 0; j < cells.length(); j++) {
-                        String cell = cells.optString(j, "");
+                        String cell = cleanLegacyText(cells.optString(j, ""));
                         row.add(cell);
                         if (!cell.isEmpty()) {
                             any = true;
@@ -529,6 +556,16 @@ public final class DescriptionBlock {
         return null;
     }
 
+    private static String cleanLegacyText(String value) {
+        String text = value == null ? "" : value;
+        if (text.indexOf('&') >= 0) {
+            text = text.replace("&thinsp;", " ")
+                    .replace("&ensp;", " ")
+                    .replace("&emsp;", " ");
+        }
+        return text;
+    }
+
     private static List<Run> sanitizeRuns(JSONArray array) {
         List<Run> runs = new ArrayList<>();
         if (array == null) {
@@ -537,7 +574,7 @@ public final class DescriptionBlock {
         for (int i = 0; i < array.length(); i++) {
             JSONObject object = array.optJSONObject(i);
             if (object != null) {
-                String text = object.optString("text", "");
+                String text = cleanLegacyText(object.optString("text", ""));
                 if (!text.isEmpty()) {
                     Run run = new Run(text);
                     run.bold = object.optBoolean("bold", false);
@@ -545,6 +582,7 @@ public final class DescriptionBlock {
                     run.sup = object.optBoolean("sup", false);
                     run.creature = creaturePath(object.optString("creature", ""));
                     run.spell = spellPath(object.optString("spell", ""));
+                    run.item = itemPath(object.optString("item", ""));
                     String bestiary = object.optString("bestiary", "").trim();
                     run.bestiary = isBestiaryFilterHref(bestiary) ? bestiary : "";
                     runs.add(run);
@@ -720,6 +758,7 @@ public final class DescriptionBlock {
                             item.sup = run.sup;
                             item.creature = run.creature != null ? run.creature : "";
         item.spell = run.spell != null ? run.spell : "";
+                            item.item = run.item != null ? run.item : "";
                             item.bestiary = run.bestiary != null ? run.bestiary : "";
                             items.add(item);
                         }

@@ -19,6 +19,7 @@ SECTIONS = os.path.join(BASE, "sections")
 # визуальный набор (theme) лежит в common.
 for folder in (COMMON, os.path.join(SECTIONS, "magic-book"),
                os.path.join(SECTIONS, "bestiary"),
+               os.path.join(SECTIONS, "magic-items"),
                os.path.join(SECTIONS, "dm-tools")):
     if folder not in sys.path:
         sys.path.insert(0, folder)
@@ -26,6 +27,7 @@ for folder in (COMMON, os.path.join(SECTIONS, "magic-book"),
 import theme  # noqa: E402
 import ui as magic_book_ui  # noqa: E402
 import bestiary_section  # noqa: E402
+import magic_items_section  # noqa: E402
 import dm_tools_section  # noqa: E402
 import updates  # noqa: E402
 import version  # noqa: E402
@@ -33,6 +35,7 @@ import version  # noqa: E402
 SECTIONS_ORDER = (
     ("magic-book", "Книга заклинаний"),
     ("bestiary", "Бестиарий"),
+    ("magic-items", "Магические предметы"),
     ("dm-tools", "Инструменты Мастера"),
 )
 
@@ -47,6 +50,7 @@ class AppShell:
         self.tab_vars = {}
         self.current = None
         self._pending_scene = None
+        self._magic_assign_character = None
         self._build_header()
 
         self.content = tk.Frame(root, bg=theme.COVER_DARK)
@@ -103,10 +107,10 @@ class AppShell:
             variable = tk.BooleanVar(value=False)
             self.tab_vars[key] = variable
             icon = {"magic-book": "book", "bestiary": "paw",
-                    "dm-tools": "map"}.get(key)
+                    "magic-items": "diamond", "dm-tools": "map"}.get(key)
             chip = theme.NavTab(
                 tabs, text=label, variable=variable, icon=icon,
-                command=lambda name=key: self.show(name),
+                command=lambda name=key: self._on_nav(name),
             )
             chip.pack(side="left", padx=4)
         tk.Frame(strip, bg=theme.COVER_MID, height=1).pack(fill="x", padx=10)
@@ -160,7 +164,7 @@ class AppShell:
             fg=theme.INK_SOFT, anchor="w",
         ).pack(fill="x", pady=(2, 0))
         tk.Label(
-            info_inner, text="Книга заклинаний, бестиарий и боевые сцены.",
+            info_inner, text="Книга заклинаний, бестиарий, магические предметы и боевые сцены.",
             font=theme.FONT_TINY, bg=theme.PAGE_LIGHT,
             fg=theme.INK_FAINT, anchor="w",
         ).pack(fill="x", pady=(6, 0))
@@ -211,11 +215,22 @@ class AppShell:
             self.magic_book.bestiary_link_handler = self.open_bestiary_link
             self.magic_book.bestiary_creature_handler = self.open_bestiary_creature
             self.magic_book.scene_adder = self.add_creature_to_scene
+            self.magic_book.magic_items_picker = self.open_magic_items_for_character
         elif key == "bestiary":
             self.bestiary = bestiary_section.build(frame)
             controller = getattr(self.bestiary, "bestiary_section", None)
             if controller is not None:
                 controller.scene_adder = self.add_creature_to_scene
+        elif key == "magic-items":
+            self.magic_items = magic_items_section.build(frame)
+            controller = getattr(self.magic_items, "magic_items_section", None)
+            if controller is not None:
+                controller.creature_link_handler = self.open_bestiary_creature
+                controller.bestiary_link_handler = self.open_bestiary_link
+                controller.assign_handler = self._assign_magic_item
+                controller.recipient_resolver = self._magic_recipient_character
+                controller.details_loaded_handler = (
+                    self._cache_magic_item_details_from_card)
         elif key == "dm-tools":
             manager = getattr(getattr(self, "magic_book", None), "manager", None)
             self.dm_tools = dm_tools_section.build(
@@ -232,6 +247,107 @@ class AppShell:
     def _dm_tools_controller(self):
         frame = self.frames.get("dm-tools")
         return getattr(frame, "dm_tools_section", None)
+
+    def _magic_items_controller(self):
+        frame = self.frames.get("magic-items")
+        return getattr(frame, "magic_items_section", None)
+
+    def open_magic_item(self, identifier):
+        """Открывает карточку магического предмета по id или ссылке."""
+        self.show("magic-items")
+        controller = self._magic_items_controller()
+        if controller is not None:
+            controller.open_item(identifier)
+
+    def _magic_recipient_character(self):
+        if self._magic_assign_character:
+            return self._magic_assign_character
+        book = getattr(self, "magic_book", None)
+        return getattr(book, "current_character", None)
+
+    def open_magic_items_for_character(self, character_name):
+        """Открывает общий каталог в режиме выдачи предмета персонажу."""
+        name = str(character_name or "").strip()
+        if not name:
+            return
+        self._magic_assign_character = name
+        self.show("magic-items")
+        controller = self._magic_items_controller()
+        if controller is not None:
+            controller.start_assign(
+                name, lambda: self.open_character_items(name))
+
+    def open_character_items(self, character_name):
+        """Возвращает к персональному списку магических предметов."""
+        name = str(character_name or "").strip()
+        book = getattr(self, "magic_book", None)
+        if not name or book is None:
+            return
+        self._magic_assign_character = None
+        self.show("magic-book")
+        book.open_character_items(name)
+
+    def _assign_magic_item(self, character_name, item):
+        book = getattr(self, "magic_book", None)
+        manager = getattr(book, "manager", None)
+        if manager is None or item is None:
+            return None
+        item_key = str(getattr(item, "id", "") or "")
+        blocks = None
+        try:
+            from magic_items_api import get_cached_item_details
+            details = get_cached_item_details(item_key)
+            if details:
+                blocks = details.get("blocks") or None
+        except Exception:
+            blocks = None
+        instance = manager.add_character_item(
+            character_name,
+            item_key,
+            name=getattr(item, "name", ""),
+            link=getattr(item, "link", ""),
+            types=getattr(item, "types", ()),
+            rarities=getattr(item, "rarities", ()),
+            attunements=getattr(item, "attunements", ()),
+            blocks=blocks,
+        )
+        if instance is not None and book is not None:
+            try:
+                book.notify_character_items_changed(character_name)
+            except Exception:
+                pass
+        return instance
+
+    def _cache_magic_item_details_from_card(self, name, link, blocks):
+        book = getattr(self, "magic_book", None)
+        manager = getattr(book, "manager", None)
+        if manager is None or not blocks:
+            return
+        from description import item_id as normalize_item_id
+        item_key = normalize_item_id(link)
+        if not item_key:
+            return
+        record = manager.get_magic_item(item_key)
+        if record is None:
+            return
+        manager.cache_magic_item(
+            item_key,
+            name="" if str(record.get("name") or "").strip() else name,
+            link=link,
+            types=record.get("types") or None,
+            rarities=record.get("rarities") or None,
+            attunements=record.get("attunements") or None,
+            blocks=blocks,
+        )
+        manager.save()
+
+    def _on_nav(self, key):
+        if key == "magic-items" and self.current == "magic-items":
+            controller = self._magic_items_controller()
+            if controller is not None:
+                controller.cancel_assign()
+            self._magic_assign_character = None
+        self.show(key)
 
     def _ensure_dm_tools(self):
         controller = self._dm_tools_controller()
@@ -290,6 +406,11 @@ class AppShell:
             if controller is not None and controller.pick_active:
                 controller.cancel_pick()
                 self._pending_scene = None
+        if self.current == "magic-items" and key != "magic-items":
+            controller = self._magic_items_controller()
+            if controller is not None:
+                controller.cancel_assign()
+            self._magic_assign_character = None
         if self.current != key:
             for frame in self.frames.values():
                 frame.pack_forget()
