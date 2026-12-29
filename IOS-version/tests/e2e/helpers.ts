@@ -111,7 +111,7 @@ const DEMON_PAGE = `<h1>Высший демон</h1>` +
   `</div><div class="card__footer"></div>`;
 
 const ITEMS_PAGE = `<form>` +
-  `<select name="type" data-list='[{"list":[{"value":"W","title":"Чудесный предмет"},{"value":"J","title":"Кольцо"}]}]'></select>` +
+  `<select name="type" data-list='[{"list":[{"value":"W","title":"Чудесный предмет"},{"value":"J","title":"Кольцо"},{"value":"8","title":"Зелье"}]}]'></select>` +
   `<select name="quality" data-list='[{"list":[{"value":"R","title":"Редкий"},{"value":"U","title":"Обычный"}]}]'></select>` +
   `<select name="attunement" data-list='[{"list":[{"value":"A","title":"Требуется настройка"},{"value":"N","title":"Не требуется настройка"}]}]'></select>` +
   `</form>`;
@@ -128,7 +128,11 @@ const ITEMS_LIST = `<div class='col list-item__spell for_filter' data-id='2337' 
   `<div class='list-item-title'>Обычное кольцо</div>` +
   `<a href='/items/2339-ring/'>Обычное кольцо</a>` +
   `</div>` +
-  `<script>window.filterItems = {"2337":{"type":["W"],"quality":["R"],"attunement":["A"]},"2338":{"type":["J"],"quality":["R"],"attunement":["N"]},"2339":{"type":["J"],"quality":["U"],"attunement":["N"]}};</script>`;
+  `<div class='col list-item__spell for_filter' data-id='2340' data-letter='з'>` +
+  `<div class='list-item-title'>Зелье лечения</div>` +
+  `<a href='/items/2340-healing-potion/'>Зелье лечения</a>` +
+  `</div>` +
+  `<script>window.filterItems = {"2337":{"type":["W"],"quality":["R"],"attunement":["A"]},"2338":{"type":["J"],"quality":["R"],"attunement":["N"]},"2339":{"type":["J"],"quality":["U"],"attunement":["N"]},"2340":{"type":["8"],"quality":["U"],"attunement":["N"]}};\n\t\tconsole.log("piece");</script>`;
 
 const ITEM_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
   `<div itemprop="description">` +
@@ -145,6 +149,10 @@ const VARYING_ITEM_PAGE = `<div class="card__body new-article" itemprop="article
 
 const RING_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
   `<div itemprop="description"><p>Простое кольцо без зарядов.</p></div>` +
+  `</div><div class="card__footer"></div>`;
+
+const POTION_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
+  `<div itemprop="description"><p>Зелье лечения восстанавливает 2к4+2 хитов.</p></div>` +
   `</div><div class="card__footer"></div>`;
 
 /** Перехватывает запросы к dnd.su и возвращает фиктивный каталог. */
@@ -171,6 +179,7 @@ export async function mockDnd(page: Page): Promise<void> {
     else if (path === "/items/2337-abracadabrus/") body = ITEM_PAGE;
     else if (path === "/items/2338-varying/") body = VARYING_ITEM_PAGE;
     else if (path === "/items/2339-ring/") body = RING_PAGE;
+    else if (path === "/items/2340-healing-potion/") body = POTION_PAGE;
 
     if (!body) {
       return route.fulfill({ status: 404, body: "not found" });

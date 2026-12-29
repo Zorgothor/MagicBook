@@ -251,14 +251,23 @@ export class App {
     } catch {
       return;
     }
+    let restoreTimer: number | null = null;
     window.addEventListener("popstate", () => {
-      if (this.handleBack()) {
+      if (!this.handleBack()) return;
+      // Не вызываем pushState синхронно внутри popstate: на iOS Safari это
+      // ломает интерактивный свайп-назад и даёт чёрный экран на несколько
+      // секунд. Возвращаем защитную запись истории после завершения жеста.
+      if (restoreTimer !== null) {
+        window.clearTimeout(restoreTimer);
+      }
+      restoreTimer = window.setTimeout(() => {
+        restoreTimer = null;
         try {
           history.pushState({ magicbook: true }, "", window.location.href);
         } catch {
           // ignore
         }
-      }
+      }, 50);
     });
   }
 

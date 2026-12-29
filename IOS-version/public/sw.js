@@ -70,22 +70,34 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Навигация — network-first с офлайн-фолбэком на оболочку приложения.
+  // Навигация — мгновенный ответ из precache с фоновым обновлением.
+  // Это убирает чёрный экран при iOS-свайпе «Назад», когда WebKit
+  // перезапрашивает оболочку приложения.
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+      (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cached =
+          (await cache.match(request)) ||
+          (await cache.match(new URL("index.html", self.location).href));
+        const network = fetch(request)
+          .then(async (response) => {
+            if (response && response.ok) {
+              await cache.put(request, response.clone());
+            }
+            return response;
+          })
+          .catch(() => null);
+        if (cached) {
+          event.waitUntil(network);
+          return cached;
+        }
+        const response = await network;
+        if (response) {
           return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          if (cached) {
-            return cached;
-          }
-          return caches.match(new URL("./", self.location).href);
-        }),
+        }
+        return new Response("", { status: 503, statusText: "Offline" });
+      })(),
     );
     return;
   }

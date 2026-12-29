@@ -13,6 +13,7 @@ import {
   getSpellsCatalog,
   linkForSpellName,
 } from "../../net/spellsApi";
+import { getCatalog } from "../../net/magicItemsApi";
 import { creatureLinks } from "../../core/description";
 import * as itemRarity from "../../core/itemRarity";
 import {
@@ -651,10 +652,46 @@ async function ensureCharacterItemDetails(
   characterName: string,
 ): Promise<boolean> {
   const items = app.store.getCharacterItems(characterName);
+  let metadataChanged = false;
+  const [ok, catalog] = await getCatalog();
+  if (ok && catalog) {
+    const byId = new Map(catalog.items.map((item) => [item.id, item]));
+    for (const instance of items) {
+      const item = byId.get(instance.itemId);
+      if (!item) continue;
+      const record = app.store.getMagicItem(instance.itemId);
+      const before = JSON.stringify([
+        record?.name ?? "",
+        record?.link ?? "",
+        record?.types ?? [],
+        record?.rarities ?? [],
+        record?.attunements ?? [],
+      ]);
+      app.store.cacheMagicItem(
+        instance.itemId,
+        item.name,
+        item.link,
+        item.types,
+        item.rarities,
+        item.attunements,
+        null,
+      );
+      const after = app.store.getMagicItem(instance.itemId);
+      const afterKey = JSON.stringify([
+        after?.name ?? "",
+        after?.link ?? "",
+        after?.types ?? [],
+        after?.rarities ?? [],
+        after?.attunements ?? [],
+      ]);
+      if (before !== afterKey) metadataChanged = true;
+    }
+    if (metadataChanged) await app.store.save();
+  }
   const results = await Promise.all(
     items.map((instance) => ensureItemDetailsCached(app, instance.itemId)),
   );
-  return results.some(Boolean);
+  return metadataChanged || results.some(Boolean);
 }
 
 function rank(name: string, query: string): number {

@@ -7,7 +7,6 @@ const ARTICLE_RE = new RegExp(
     '<div class="card__footer">',
   "s",
 );
-const FILTER_ITEMS_RE = /window\.filterItems\s*=\s*(\{.*?\})\s*;?\s*(?:<\/script>|$)/s;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -47,10 +46,42 @@ export function parseOptionsMap(
 
 /** Разбирает window.filterItems = {...}; из фрагмента списка. */
 export function parseFilterItems(fragment: unknown): Record<string, unknown> {
-  const match = FILTER_ITEMS_RE.exec(String(fragment ?? ""));
-  if (!match) return {};
+  const source = String(fragment ?? "");
+  const marker = /window\.filterItems\s*=\s*/.exec(source);
+  if (!marker) return {};
+  const start = (marker.index ?? 0) + marker[0].length;
+  if (source[start] !== "{") return {};
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let end = -1;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  if (end < 0) return {};
   try {
-    return JSON.parse(match[1]) as Record<string, unknown>;
+    return JSON.parse(source.slice(start, end)) as Record<string, unknown>;
   } catch {
     return {};
   }

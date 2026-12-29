@@ -97,25 +97,25 @@ test("бестиарий: мультивыбор фильтров, сброс, �
 test("каталог предметов: мультифильтры, счётчик, быстрая выдача и баннер персонажа", async ({ page }) => {
   await createCharacter(page, "Гэндальф");
   await navigateTo(page, "Магические предметы");
-  await expect(page.locator(".content")).toContainText("Предметов: 3");
+  await expect(page.locator(".content")).toContainText("Предметов: 4");
   await page.locator(".content").getByRole("button", { name: "Фильтры" }).click();
   await page.locator(".content").getByRole("button", { name: "Тип", exact: true }).click();
   const typeModal = page.locator(".modal").last();
   await typeModal.getByRole("button", { name: "Кольцо", exact: true }).click();
   await expect(typeModal).toBeVisible();
   await typeModal.getByRole("button", { name: "Готово" }).click();
-  await expect(page.locator(".content")).toContainText("Найдено: 2 из 3");
+  await expect(page.locator(".content")).toContainText("Найдено: 2 из 4");
   await expect(page.locator(".content").getByText("Абракадабрус")).toHaveCount(0);
 
   await page.locator(".content").getByRole("button", { name: "Редкость", exact: true }).click();
   const rarityModal = page.locator(".modal").last();
   await rarityModal.getByRole("button", { name: "Обычный", exact: true }).click();
   await rarityModal.getByRole("button", { name: "Готово" }).click();
-  await expect(page.locator(".content")).toContainText("Найдено: 1 из 3");
+  await expect(page.locator(".content")).toContainText("Найдено: 1 из 4");
   await expect(page.locator(".content").getByText("Обычное кольцо")).toBeVisible();
 
   await page.locator(".filter-meta").getByRole("button", { name: "Сбросить" }).click();
-  await expect(page.locator(".content")).toContainText("Предметов: 3");
+  await expect(page.locator(".content")).toContainText("Предметов: 4");
 
   // Быстрая кнопка «+» в строке каталога выдаёт предмет.
   const row = page.locator(".content li.row", { hasText: "Абракадабрус" });
@@ -129,6 +129,24 @@ test("каталог предметов: мультифильтры, счётч�
   await expect(page.locator(".content")).toContainText("Выбор предмета для персонажа «Гэндальф»");
   await page.locator(".content").getByRole("button", { name: "Вернуться к предметам персонажа" }).click();
   await expect(page.locator(".content").getByRole("heading", { name: "Гэндальф" })).toBeVisible();
+});
+
+test("тип «Зелье» отображается в фильтре предметов персонажа", async ({ page }) => {
+  await createCharacter(page, "Гэндальф");
+  await navigateTo(page, "Магические предметы");
+  await expect(page.locator(".content").getByText("Зелье лечения")).toBeVisible();
+  const potionRow = page.locator(".content li.row", { hasText: "Зелье лечения" });
+  await potionRow.getByRole("button", { name: "Добавить предмет" }).click();
+
+  await navigateTo(page, "Книга заклинаний");
+  await page.getByRole("button", { name: "Магические предметы" }).click();
+  await expect(page.locator(".content").getByText("Зелье лечения")).toBeVisible();
+  await page.locator(".content").getByRole("button", { name: "Тип", exact: true }).click();
+  const modal = page.locator(".modal").last();
+  await expect(modal.getByRole("button", { name: "Зелье", exact: true })).toBeVisible();
+  await modal.getByRole("button", { name: "Зелье", exact: true }).click();
+  await modal.getByRole("button", { name: "Готово" }).click();
+  await expect(page.locator(".content").getByText("Зелье лечения")).toBeVisible();
 });
 
 test("предметы персонажа: сворачивание фильтров, сброс и пустое состояние", async ({ page }) => {
