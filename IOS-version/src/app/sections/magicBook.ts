@@ -28,7 +28,6 @@ import { filterMeta, multiFilterBar } from "../../ui/filter";
 import { confirmModal, openModal, promptModal } from "../../ui/modal";
 import { renderBlocks } from "../../ui/render";
 import {
-  descriptionHandlers,
   ensureCreatureLinks,
   ensureItemDetailsCached,
 } from "../descriptionCards";
@@ -1158,7 +1157,30 @@ function openSpellPreview(
     }
     bodyHost.replaceChildren();
     if (blocks.length) {
-      bodyHost.append(renderBlocks(blocks, descriptionHandlers(app)));
+      const closePreview = (): void => {
+        modal.close("programmatic");
+        parentModal.close("programmatic");
+      };
+      bodyHost.append(
+        renderBlocks(blocks, {
+          onCreature: (path, name) => {
+            closePreview();
+            app.openCreature(path, name);
+          },
+          onSpell: (path, name) => {
+            closePreview();
+            app.openSpell(path, name);
+          },
+          onItem: (id) => {
+            closePreview();
+            app.openItem(id);
+          },
+          onBestiary: (href) => {
+            closePreview();
+            app.openBestiaryLink(href);
+          },
+        }),
+      );
     } else {
       bodyHost.append(
         h("p", {

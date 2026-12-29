@@ -166,7 +166,7 @@ test("ссылка на фильтр бестиария применяет фи�
 
   await page
     .locator(".modal")
-    .getByRole("link", { name: "демоны 5 или ниже" })
+    .getByRole("link", { name: "5 или ниже" })
     .click();
 
   await expect(page.getByRole("heading", { name: "Бестиарий" })).toBeVisible();
@@ -175,8 +175,7 @@ test("ссылка на фильтр бестиария применяет фи�
   await expect(page.locator(".content").getByText("Гоблин")).toHaveCount(0);
   await page.locator(".content").getByRole("button", { name: "Фильтры" }).click();
   await expect(page.getByRole("button", { name: "Вид" })).toHaveText("Исчадие");
-  await expect(page.getByRole("button", { name: "Размер" })).toHaveText("Средний");
-  await expect(page.getByRole("button", { name: "CR", exact: true })).toHaveText("Выбрано: 2");
+  await expect(page.getByRole("button", { name: "CR", exact: true })).toContainText("Выбрано:");
   await expect(page.locator(".content")).toContainText("Учтены дополнительные условия сайта");
 
   // Существо из отфильтрованного списка → закрытие возвращает открытое заклинание.

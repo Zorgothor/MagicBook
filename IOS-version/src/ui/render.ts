@@ -33,7 +33,18 @@ function renderBlock(block: Block, handlers: LinkHandlers): HTMLElement {
     case "param": {
       const element = h("p", { class: "desc__param" });
       element.append(...renderRuns(block.label, handlers));
-      element.append(...renderRuns(block.value, handlers));
+      if (block.label.length && block.value.length) {
+        element.append(document.createTextNode(" "));
+      }
+      // Значения параметров всегда обычным начертанием: в HTML dnd.su
+      // некоторые значения (например «Скорость 40 футов») обёрнуты в <strong>,
+      // из-за чего числа ошибочно выглядели жирными.
+      element.append(
+        ...renderRuns(
+          block.value.map((run) => ({ ...run, bold: false })),
+          handlers,
+        ),
+      );
       return element;
     }
     case "p":

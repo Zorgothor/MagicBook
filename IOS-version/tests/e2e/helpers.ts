@@ -50,14 +50,14 @@ const LIGHT_PAGE = `<div class="card__body new-article" itemprop="articleBody">`
 const SUMMON_PAGE = `<div class="card__body new-article" itemprop="articleBody">` +
   `<div itemprop="description">` +
   `<p>Вы призываете <a href="/bestiary/70-manes/">существо</a>. ` +
-  `Подходят <a href="/bestiary/?danger=1%7C18&type=F&size=M&kind=демон">демоны 5 или ниже</a>.</p>` +
+  `Подходят <a href="https://dnd.su/bestiary/?search=&kind=демон&type=31&danger=10%7C11%7C12%7C13%7C14%7C15%7C16%7C17%7C18" target="_blank">5 или ниже</a>.</p>` +
   `</div>` +
   `</div><div class="card__footer"></div>`;
 
 const BESTIARY_PAGE = `<form>` +
   `<select name="size" data-list='[{"list":[{"value":"M","title":"Средний"},{"value":"S","title":"Маленький"}]}]'></select>` +
-  `<select name="type" data-list='[{"list":[{"value":"F","title":"Исчадие"},{"value":"G","title":"Гуманоид"}]}]'></select>` +
-  `<select name="danger" data-list='[{"list":[{"value":"1","title":"1/4"},{"value":"18","title":"5"}]}]'></select>` +
+  `<select name="type" data-list='[{"list":[{"value":"F","title":"Исчадие"},{"value":"G","title":"Гуманоид"},{"value":"31","title":"Исчадие"}]}]'></select>` +
+  `<select name="danger" data-list='[{"list":[{"value":"1","title":"1/4"},{"value":"10","title":"0  - 0 опыта"},{"value":"11","title":"1/8  - 25 опыта"},{"value":"12","title":"1/4  - 50 опыта"},{"value":"13","title":"1/2  - 100 опыта"},{"value":"14","title":"1  - 200 опыта"},{"value":"15","title":"2  - 450 опыта"},{"value":"16","title":"3  - 700 опыта"},{"value":"17","title":"4  - 1100 опыта"},{"value":"18","title":"5  - 1800 опыта"}]}]'></select>` +
   `</form>`;
 
 const BESTIARY_LIST = `<div class='col list-item__beast' data-id='70' data-letter='м'>` +

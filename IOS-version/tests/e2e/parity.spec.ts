@@ -47,6 +47,22 @@ test("поиск заклинаний: фильтры по уровню, пре�
   await reopened.locator(".modal__close").click();
 });
 
+test("ссылка на фильтр бестиария из предпросмотра заклинания открывает бестиарий", async ({ page }) => {
+  await createCharacter(page, "Гэндальф");
+  await page.getByRole("button", { name: "Заклинание", exact: true }).click();
+  const searchModal = page.locator(".modal").last();
+  await searchModal.getByRole("button", { name: "Призыв высшего демона · 5 уровень" }).click();
+  const preview = page.locator(".modal").last();
+  await expect(preview).toContainText("5 или ниже");
+  await preview.getByRole("link", { name: "5 или ниже" }).click();
+
+  await expect(page.locator(".modal")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Бестиарий" })).toBeVisible();
+  await expect(page.locator(".content").getByText("Манес")).toBeVisible();
+  await expect(page.locator(".content").getByText("Высший демон")).toBeVisible();
+  await expect(page.locator(".content").getByText("Гоблин")).toHaveCount(0);
+});
+
 test("бестиарий: мультивыбор фильтров, сброс, обновление и кэш при офлайне", async ({ page }) => {
   await navigateTo(page, "Бестиарий");
   await expect(page.locator(".content").getByText("Манес")).toBeVisible();
